@@ -1,0 +1,260 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cloudbreak • Sky Isles</title>
+<style>*{margin:0}body{background:#64bef5;overflow:hidden}canvas{display:block;touch-action:none;outline:none}</style>
+<canvas id="game" tabindex="0" aria-label="Cloudbreak floating island adventure"></canvas>
+<script>
+'use strict';
+const c=document.querySelector('canvas'),g=c.getContext('2d'),PI=Math.PI,{sin,cos,abs,hypot,max,min,floor,round}=Math,clamp=(n,a,b)=>min(b,max(a,n)),keys={},on=(k,f)=>addEventListener(k,f)
+let W,H,S,clock=0,last=0,sound=true,audio,buttons=[],mode='menu'
+function resize(){let d=min(1.5,devicePixelRatio||1);W=c.width=round(innerWidth*d);H=c.height=round(innerHeight*d);c.style.width=innerWidth+'px';c.style.height=innerHeight+'px';S=min(W/980,H/610)}
+resize();on('resize',resize)
+function tone(f,t=.13){if(!sound)return;try{audio??=new AudioContext;let a=audio.createOscillator(),v=audio.createGain();a.frequency.value=f;a.type='triangle';a.connect(v);v.connect(audio.destination);v.gain.setValueAtTime(.12,audio.currentTime);v.gain.exponentialRampToValueAtTime(.001,audio.currentTime+t);a.start();a.stop(audio.currentTime+t)}catch{}}
+function rect(x,y,w,h,col,r=0){g.fillStyle=col;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
+function txt(t,x,y,size,col='white',align='center',bold=800){g.font=bold+' '+size+'px Trebuchet MS, sans-serif';g.textAlign=align;g.textBaseline='middle';g.fillStyle=col;g.fillText(t,x,y)}
+function poly(points,col){g.beginPath();for(let [x,y] of points)g.lineTo(x,y);g.closePath();g.fillStyle=col;g.fill()}
+function button(x,y,w,h,t,fn,color='#ffce50'){rect(x,y+5,w,h,'#142747',13);rect(x,y,w,h,color,13);txt(t,x+w/2,y+h/2,18,'#142747');buttons.push({x,y,w,h,fn})}
+let unlocked,tiles,props,p,bot,blue,red,wood,ore,level,elapsed,cool,message,notice,flash,swing,stage=1,regen,particles,score=0
+let role='',peer,link,room='',status='',generation=0,remote={},remoteKeys={},steps=[],sent=0,seen=0,third=0,guestYaw=Math.PI,guestPitch=.15,plots=[],plant=0
+function leave(note=''){generation++;role='';link=null;peer?.destroy();peer=null;room='';status=note;mode=note?'lobby':'menu';reset()}
+function openRoom(host){
+let code=host?Array.from(crypto.getRandomValues(new Uint8Array(8)),v=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[v%32]).join(''):(prompt('Enter the eight-character room code')||'').trim().toUpperCase()
+if(!/^[A-Z2-9]{8}$/.test(code)){status='Enter an eight-character code.';return}
+leave();mode='lobby';role=host?'host':'guest';let id=++generation
+status='Connecting…'
+function fail(){if(id===generation)leave('Connection ended. Create a new room to retry.')}
+function attach(l){
+if(id!==generation||link){l.close();return}link=l
+l.on('error',fail);l.on('close',fail)
+l.on('open',()=>{if(id!==generation)return;seen=clock;room='';status='Connected';if(host)startMatch()})
+l.on('data',data=>{if(id!==generation||!data)return;seen=clock
+if(host){if(data.type==='input'&&Array.isArray(data.k)&&Number.isFinite(data.y)&&Number.isFinite(data.v)){
+remoteKeys={};for(let k of controls)remoteKeys[k]=data.k.includes(k)
+bot.yaw=data.y;bot.pitch=clamp(data.v,-.75,1);if(Array.isArray(data.a))steps.push(...data.a.filter(k=>actions.includes(k)).slice(0,4))}}
+else if(data.type==='state')receive(data);else if(data.type==='start'){mode='lobby';steps=[]}})}
+function start(){
+if(id!==generation)return
+try{peer=new Peer(host?'cloudbreak-v3-'+code:undefined,{secure:true})
+peer.on('error',fail);peer.on('connection',l=>host?attach(l):l.close())
+peer.on('open',()=>{if(id!==generation)return
+if(host){room=code;status='Enter this code on the other laptop'}else attach(peer.connect('cloudbreak-v3-'+code,{reliable:true,serialization:'json'}))})}catch{fail()}}
+if(window.Peer)start();else{let script=document.createElement('script');script.src='https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js';script.onload=start;script.onerror=fail;document.head.appendChild(script)}
+setTimeout(()=>{if(id===generation&&!room&&!link?.open)fail()},20000)
+}
+const controls=['w','s','a','d',' ','b','e'],actions=['b','e','u','f','g']
+function startMatch(){begin(false);red.hp=6;bot.yaw=PI;remote={wood:6,ore:0,level:1,cool:0,swing:0,regen:0,notice:0,flash:0,unlocked:false,message:''};remoteKeys={};steps=[];link.send({type:'start'});sendState()}
+function stats(){return {wood,ore,level,cool,swing,regen,notice,flash,unlocked,message}}
+function assign(q){({wood,ore,level,cool,swing,regen,notice,flash,unlocked,message}=q)}
+function swap(){let v=stats();assign(remote);remote=v;[p,bot]=[bot,p];[red,blue]=[blue,red]}
+function sendState(){if(!link?.open)return;link.send({type:'state',mode:mode==='won'?'lost':mode==='lost'?'won':mode,p:bot,bot:p,red:blue,blue:red,props,elapsed,remote,plots,extra:[...tiles.values()].filter(t=>['plank','ruby','garden'].includes(t.t))})}
+function receive(q){
+if(mode==='lobby'){reset();guestYaw=PI;guestPitch=.15;for(let k in keys)keys[k]=false}
+if(q.mode==='won'&&mode!=='won')tone(880)
+mode=q.mode;p=q.p;bot=q.bot;red=q.red;blue=q.blue;props=q.props;elapsed=q.elapsed;plots=q.plots;assign(q.remote);p.yaw=guestYaw;p.pitch=guestPitch
+for(let t of q.extra)put(t.x,t.z,t.t)}
+function network(dt){
+if(!link?.open)return
+if(clock-seen>18){leave('Lost connection. Create a new room.');return}
+if(role==='guest'){
+guestYaw+=((keys.arrowright?1:0)-(keys.arrowleft?1:0))*dt*2.25;guestPitch=clamp(guestPitch+((keys.arrowdown?1:0)-(keys.arrowup?1:0))*dt*1.6,-.75,1)
+p.yaw=guestYaw;p.pitch=guestPitch
+if(clock-sent>.033){sent=clock;link.send({type:'input',k:controls.filter(k=>keys[k]),a:steps.splice(0),y:guestYaw,v:guestPitch})}}
+else if(clock-sent>.045){sent=clock;sendState()}}
+
+const tile=(x,z)=>tiles.get(round(x)+','+round(z)),put=(x,z,t)=>tiles.set(x+','+z,{x,z,t}),dist=(a,b)=>hypot(a.x-b.x,a.z-b.z)
+function actor(z){return {x:0,z,y:0,v:0,hp:5,wait:0,yaw:0,pitch:.15}}
+function reset(){
+plots=[];tiles=new Map;props=[];particles=[];p=actor(0);bot=actor(24);blue={x:0,z:-2,hp:6};red={x:0,z:26,hp:4+stage};unlocked=false;wood=6;ore=0;level=1;elapsed=cool=notice=flash=swing=regen=0
+for(let [X,Z,r] of [[0,0,3],[0,12,3],[0,24,3],[-10,12,2],[10,12,2]]){
+for(let x=-r;x<=r;x++)for(let z=-r;z<=r;z++)if(abs(x)+abs(z)<=2*r-1)put(X+x,Z+z,X?'wild':Z===12?'gold':Z?'red':'blue')
+for(let s of [-1,1]){props.push({x:X+s*(r-1),z:Z+s*(r-1),kind:'tree',wait:0},{x:X+s*(r-1),z:Z-s*(r-1),kind:'ore',wait:0})}
+if(X||Z===12)props.push({x:X,z:Z,kind:'gem',wait:0})
+}}
+reset()
+function say(t){message=t;notice=2}
+function burst(a,col){for(let i=0;i<12;i++)particles.push({x:a.x,z:a.z,y:1,dx:Math.random()*4-2,dz:Math.random()*4-2,v:Math.random()*4,t:.55,col})}
+function target(){
+let best=null,d=3.55
+for(let a of [bot,red,...props]){
+if(a.wait>0||role&&a.kind==='gem'&&unlocked)continue
+let l=dist(p,a),dot=((a.x-p.x)*sin(p.yaw)+(a.z-p.z)*cos(p.yaw))/(l||1)
+if(l<d&&(dot>.72||l<.92)){best=a;d=l}}
+return best}
+function bridge(){
+let dx=sin(p.yaw),dz=cos(p.yaw),x=round(p.x),z=round(p.z)
+for(let i=0;i<3;i++){if(abs(dx)>abs(dz))x+=Math.sign(dx);else z+=Math.sign(dz)
+if(!tile(x,z))return {x,z}}}
+function act(k){
+if(mode!=='play'||p.wait||(cool>0&&k!=='u'&&k!=='f'&&k!=='g'))return
+if(k==='f'){if(dist(p,blue)>4)return say('Return to your home crystal');if(!ore)return say('Mine a blue crystal first');if(blue.hp>=10)return say('Already fully fortified');ore--;blue.hp=min(10,blue.hp+2);say('Home fortified!');tone(720);return}
+if(k==='g'){if(dist(p,blue)>7)return say('Grow gardens at home');if(wood<3)return say('Chop a tree for 3 blocks');let dir=blue.z<0?-1:1,i=plots.filter(q=>q.dir===dir).length;if(i>=4)return say('Garden complete');let x=(i%2?1:-1)*4,z=blue.z-dir*(i<2?1:4);for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++)if(!tile(x+j,z+k))put(x+j,z+k,'garden');plots.push({x,z,dir});props.push({x,z,kind:i<2?'ore':'tree',wait:3});wood-=3;say('Garden growing!');tone(740);return}
+if(k==='b'){let b=bridge();if(!b)return say('Stand closer to an edge')
+if(!wood)return say('Chop a tree for more blocks')
+put(b.x,b.z,'plank');wood--;tone(234);cool=.18;return}
+if(k==='u'){if(level>=4)return say('Max power reached')
+if(ore<3)return say('Mine 3 crystals to upgrade')
+level++;ore-=3;say('Pulse level '+level+' unlocked!');tone(880);return}
+let a=target();swing=.25;cool=.32;tone(170)
+if(!a)return
+burst(a,'#fff6aa')
+if(a===red&&!unlocked)return say('Mine a gold crystal to unlock Ruby');if(a===bot||a===red){a.hp=max(0,a.hp-level);tone(340)
+if(a.hp<=0){if(a===red){end(true);return}
+bot.wait=role?3:10;ore+=2;say('Rival stunned!   +2 crystals')}}
+else{a.wait=14;if(a.kind==='tree'){wood+=8;say('+8 bridge blocks')}else{let n=a.kind==='gem'?3:1;ore+=n;if(n===3){if(role)a.wait=3;unlocked=true;say('Ruby unlocked!   +3 crystals');tone(880);return}say('+'+n+' crystal'+(n===1?'':'s'))}tone(660)}}
+let nextHit,nextBuild,practice=false
+function begin(free){for(let k in keys)keys[k]=false;practice=free;reset();mode='play';nextHit=nextBuild=free?Infinity:12;lock();tone(523)}
+function end(win){mode=win?'won':'lost';document.exitPointerLock?.();tone(win?880:160,.6);if(win&&!role){score++;try{localStorage.cloudwins=score}catch{}}}
+try{score=+localStorage.cloudwins||0}catch{}
+function tick(dt){
+function move(keys,queued){cool=max(0,cool-dt);swing=max(0,swing-dt);notice-=dt;flash-=dt
+let key=k=>keys[k]?1:0
+if(p.wait){p.wait=max(0,p.wait-dt);if(!p.wait){p=actor(blue.z<0?0:24);p.yaw=blue.z<0?0:PI}}
+else{
+p.yaw+=(key('arrowright')-key('arrowleft'))*dt*2.25
+p.pitch=clamp(p.pitch+(key('arrowdown')-key('arrowup'))*dt*1.6,-.75,1)
+let f=key('w')-key('s'),s=key('d')-key('a'),speed=dt*4.5/max(1,hypot(f,s))
+let x=p.x+speed*(f*sin(p.yaw)+s*cos(p.yaw)),z=p.z+speed*(f*cos(p.yaw)-s*sin(p.yaw))
+if(tile(x,z)||p.y>0){p.x=x;p.z=z}
+if(keys[' ']&&p.y===0)p.v=5.8
+p.v-=15*dt;p.y=max(0,p.y+p.v*dt);if(!p.y){p.v=0;if(!tile(p.x,p.z)){p.wait=1.4;say('Cloud rescue!')}}
+for(let k of queued)act(k);if(keys.b&&wood)act('b');else if(keys.e)act('e')
+if(dist(bot,p)>3&&dist(p,blue)<3&&(regen-=dt)<=0){p.hp=min(5,p.hp+1);regen=1.5}}
+}
+
+elapsed+=dt;for(let q of props)q.wait=max(0,q.wait-dt)
+for(let q of particles){q.x+=q.dx*dt;q.z+=q.dz*dt;q.y+=q.v*dt;q.v-=9*dt;q.t-=dt}
+particles=particles.filter(q=>q.t>0)
+move(keys,[]);if(role==='host'){if(mode==='play'){swap();move(remoteKeys,steps.splice(0));swap();if(mode==='won')mode='lost'}return}
+if(bot.wait){bot.wait=max(0,bot.wait-dt);if(!bot.wait)bot=actor(24);return}
+if(practice||elapsed<12)return
+let chase=dist(bot,blue)>2.25&&!p.wait&&dist(bot,p)<4.5,goal=chase?p:blue,l=dist(bot,goal)
+if(l<1.65){
+if(elapsed>=nextHit){nextHit=elapsed+1.9-stage*.22;goal.hp--;burst(goal,'#ff7868');tone(98)
+if(chase){flash=.22;if(p.hp<=0){p.wait=2;say('Returning home…')}}else{say('Your crystal is under attack!');if(blue.hp<=0)end(false)}}
+}else{
+let step=dt*(.64+.19*stage),x=bot.x+step*(goal.x-bot.x)/l,z=bot.z+step*(goal.z-bot.z)/l
+if(tile(x,z)){bot.x=x;bot.z=z}else if(elapsed>=nextBuild){put(round(x),round(z),'ruby');nextBuild=elapsed+2.2-.32*stage}
+}}
+let cam,F,faces,cy,sy,cp,sp,labels
+function point(x,y,z){x-=cam.x;y-=cam.y;z-=cam.z;let d=x*sy+z*cy;return [x*cy-z*sy,y*cp+d*sp,d*cp-y*sp]}
+function project([x,y,z]){return [W/2+F*x/z,H/2-F*y/z]}
+function face(a,col){
+let b=[],d=0
+for(let i=0;i<4;i++){
+let q=a[i],r=a[(i+1)%4];d+=q[2]
+if(q[2]>.065)b.push(q)
+if((q[2]>.065)!=(r[2]>.065)){let t=(.065-q[2])/(r[2]-q[2]);b.push([q[0]+(r[0]-q[0])*t,q[1]+(r[1]-q[1])*t,.065])}}
+if(b.length>=3)faces.push([d,b.map(project),col])}
+const cache={}
+function shade(col,v){let k=col+v;if(cache[k])return cache[k];let n=parseInt(col.slice(1),16);return cache[k]='rgb('+[n>>16,n>>8&255,n&255].map(i=>floor(i*v)).join(',')+')'}
+function box(x,y,z,w,h,d,col,top=col){
+let a=x-w/2,b=x+w/2,l=z-d/2,r=z+d/2,u=y+h
+let mid=point(x,y+h/2,z)
+if(mid[2]<-w-d-h||abs(mid[0])>W/F*.5*mid[2]+w+d+h)return
+let A=point(a,u,l),B=point(b,u,l),C=point(b,u,r),D=point(a,u,r)
+if(cam.y>u)face([A,B,C,D],top)
+if(cam.y<y)face([point(a,y,l),point(b,y,l),point(b,y,r),point(a,y,r)],shade(col,.52))
+if(cam.z<l)face([A,B,point(b,y,l),point(a,y,l)],shade(col,.84))
+if(cam.z>r)face([C,D,point(a,y,r),point(b,y,r)],shade(col,.9))
+if(cam.x<a)face([A,D,point(a,y,r),point(a,y,l)],shade(col,.65))
+if(cam.x>b)face([B,C,point(b,y,r),point(b,y,l)],shade(col,.73))}
+function label(a,y,t,col){let v=point(a.x,y,a.z);if(v[2]>.5)labels.push([...project(v),t,col])}
+function scene(){
+cam=['menu','lobby'].includes(mode)?{x:-8+sin(clock*.22)*1.3,y:6,z:-9,yaw:.51,pitch:.35}:{...p,y:p.y+1.58}
+if(third&&mode==='play'){let d=third===1?5.2:5;cam.x-=sin(p.yaw)*d;cam.z-=cos(p.yaw)*d;cam.y+=third===1?2.35:8;cam.pitch=third===1?.37:1.04}
+F=max(W*.66,H*.76);cy=cos(cam.yaw);sy=sin(cam.yaw);cp=cos(cam.pitch);sp=sin(cam.pitch);faces=[];labels=[]
+let sky=g.createLinearGradient(0,0,0,H);['#3985eb','#73d6ff','#fff2c5','#b3b5ff','#7b9cec'].forEach((v,i)=>sky.addColorStop(i/4,v));g.fillStyle=sky;g.fillRect(0,0,W,H)
+for(let i=0;i<65;i++){
+let a=i*2.4+clock*.006-cam.yaw,x=W*.5+F*Math.tan(a),y=H*.5+F*(.36*sin(i*37)-Math.tan(cam.pitch))
+if(cos(a)<0)continue
+for(let j=0;j<5;j++)rect(x+j*F*.048,y-F*.025*(j%3),F*.105,F*.056,'#ffffff69',3)}
+for(let {x,z,t} of tiles.values()){
+let n=abs(x*53+z*41+x*z*7),walk=t==='plank'||t==='ruby',top=walk?(t==='ruby'?'#ff8071':n%2?'#efb059':'#ffcf78'):t==='gold'?['#e8c852','#ffdf67','#f4d259'][n%3]:['#85dc54','#77cd47','#a2e869'][n%3]
+let edge=!tile(x+1,z)||!tile(x-1,z)||!tile(x,z+1)||!tile(x,z-1)
+if(edge&&!walk){let h=1+n%4*.42;box(x,-h-.28,z,1,h,1,n%2?'#955771':'#825374');if(n%3===0)box(x,-h-1,z,.62,.8,.62,'#5e5278')}
+box(x,-.29,z,1,.29,1,walk?'#b36143':t==='red'?'#f64a65':t==='blue'?'#259adf':'#60b33f',top)
+if(!walk&&n%5===1)box(x,.001,z,.26,.075,.12,'#d7fa70')}
+for(let {x,z,kind,wait} of props){
+if(wait||role&&kind==='gem'&&unlocked||third&&mode==='play'&&hypot(x-p.x,z-p.z)<5&&(x-p.x)*sy+(z-p.z)*cy<-.3)continue
+if(kind==='tree'){box(x,0,z,.44,1.65,.44,'#a45a38');let leaf=z>18?'#ff6177':'#16b577'
+box(x,1.3,z,1.56,1.05,1.56,leaf);box(x,2.32,z,1.06,.7,1.06,z>18?'#ff9675':'#69dd56');box(x+.52,1.12,z-.42,.46,.48,.48,leaf)}
+else{box(x,0,z,.85,.43,.82,'#53628b');for(let j=-1;j<=1;j++)box(x+j*.22,.43,z+j*.12,.18,j===0?.66:.32,.22,kind==='gem'?'#ffab1c':'#38e6ff','#ffffdd')}}
+for(let a of [red,blue]){if(third&&mode==='play'&&dist(p,a)<5&&((a.x-p.x)*sy+(a.z-p.z)*cy)<-.3)continue;
+let col=a===red?'#ff3656':'#008cff',z=a.z
+box(0,0,z,1.4,.32,1.4,'#38426a');box(0,.32,z,1.1,.18,1.1,col)
+for(let i=-2;i<=2;i++){let w=.95-abs(i)*.31;box(0,1.4+sin(clock*3)*.1+i*.25,z,w,.25,w,col,'#fff9cd')}
+for(let x of [-1.55,1.55]){box(x,0,z,.12,3.5,.12,'#754053');box(x+Math.sign(x)*.45,2.7,z,.9,.72,.08,col)}
+if(a===blue||dist(bot,red)>4||bot.wait)label(a,2.65,(a===red?'RUBY':'HOME')+'  '+max(0,a.hp),col)}
+if(third&&mode==='play'&&!p.wait){box(p.x,p.y,p.z,.58,.72,.41,'#223669');box(p.x,p.y+.6,p.z,.82,.79,.53,'#0bc7ed');box(p.x,p.y+1.39,p.z,.76,.67,.7,'#235abb','#83efff');box(p.x,p.y+1.58,p.z,.79,.22,.73,'#16274a')}
+if(!bot.wait){
+let {x,z}=bot,off=sin(elapsed*9)*.11
+for(let i of [-1,1]){box(x+i*.18,0,z+i*off,.31,.65,.31,'#283255');box(x+i*.48,.68,z-i*off,.25,.59,.34,'#ff674c')}
+box(x,.55,z,.72,.8,.45,'#d82a54');box(x,1.31,z,.81,.72,.78,'#ff4e56');box(x,1.46,z,.85,.32,.82,'#222043')
+for(let i of [-1,1])box(x+i*.18,1.54,z,.13,.13,.86,'#fff689');label(bot,2.42,(role?'RIVAL  ':'FLINT  ')+bot.hp,'#ff6678')}
+for(let q of particles)box(q.x,q.y,q.z,.12,.12,.12,q.col)
+faces.sort((a,b)=>b[0]-a[0]);g.lineWidth=.7
+for(let [,pts,col] of faces){poly(pts,col);g.closePath();g.strokeStyle=col;g.stroke()}
+if(mode!=='menu')for(let [x,y,t,col] of labels){if(y<193*S&&abs(x-W/2)<205*S)continue;rect(x-49*S,y-13*S,98*S,26*S,'#122443de',7*S);txt(t,x,y,14*S,'white');rect(x-31*S,y+10*S,62*S,3*S,col)}
+}
+function draw(){
+scene();buttons=[];g.save();g.scale(S,S)
+let w=W/S,h=H/S,m=w/2,n=h/2
+if(mode==='lobby'||role&&mode!=='play'){
+rect(m-242,n-180,484,360,'#13284af9',22)
+txt(mode==='lobby'?'ONLINE DUEL':mode==='won'?'VICTORY!':'ROUND OVER',m,n-123,35,'#fff7da')
+txt(mode==='lobby'?status||'One laptop hosts. The other joins.':role==='host'?'Ready for another round?':'Waiting for the host to restart',m,n-65,17)
+if(room)txt(room,m,n,41,'#ffcd52')
+if(!role){button(m-210,n-19,197,53,'Host room',()=>openRoom(true));button(m+13,n-19,197,53,'Join room',()=>openRoom(false),'#80e5dc')}
+if(role==='host'&&mode!=='lobby')button(m-130,n-19,260,53,'Rematch',startMatch)
+txt('Share the code only with your playing partner.',m,n+68,15,'#a9dcff')
+button(m-117,n+102,234,45,'Back to menu',()=>leave(),'#cce5f7')
+}else if(mode==='play'){
+if(flash>0)rect(0,0,w,h,'#ff335433')
+let a=target(),b=bridge()
+if(!third){g.save();g.translate(w-136,h-65+sin(clock*4)*4);g.rotate(-.42-swing*2.5)
+rect(-26,-45,77,181,'#613956');rect(-26,-45,53,181,'#b96242');rect(-42,-85,100,72,'#173355');rect(-36,-80,85,52,'#168acc');rect(-26,-72,64,14,'#9fffff');rect(-27,-146,69,61,'#34c8eb');rect(-15,-156,47,16,'#d1fffd');g.restore()}
+rect(18,18,234,76,'#102342ed',13);txt(role==='guest'?'PLAYER 2':'PLAYER 1',36,40,15,'#8bddff','left')
+for(let i=0;i<5;i++)rect(36+i*39,59,34,16,i<p.hp?'#64ecb9':'#344865',4)
+rect(m-155,18,310,51,'#102342ed',13);txt('HOME  '+blue.hp+'    /    RUBY  '+max(0,red.hp),m,44,18)
+button(w-109,18,90,42,role?'Leave':'Pause',()=>role?leave():pause(),'#ffffff')
+let angle=Math.atan2(-p.x,(unlocked?red.z:12)-p.z)-p.yaw
+g.save();g.translate(m,94);g.rotate(angle);poly([[0,-14],[11,10],[0,5],[-11,10]],'#ff335d');g.restore()
+let hint=role?'Online duel • '+(role==='host'?'Host':'Guest'):practice?'Practice • Flint is resting':bot.wait?'Flint returns in '+Math.ceil(bot.wait)+'s':elapsed<12?'Flint starts in '+Math.ceil(12-elapsed)+'s':bot.z<5?'Defend your home crystal!':'Follow the red arrow to Ruby'
+txt(hint,m,124,15,'#122749');let task=!unlocked&&wood<1&&dist(p,blue)<7?'Chop a tree for more blocks':!unlocked?'Mine the gold crystal on the middle island':wood<5&&dist(p,red)>11?'Chop a tree for bridge blocks':'Break the red crystal';rect(m-183,142,366,33,'#102342eb',9);txt(task,m,159,16,'#ffe788')
+rect(m-10,n-2,20,4,'white');rect(m-2,n-10,4,20,'white')
+let action=a?'E   '+(a===bot?'Stun rival':a===red?'Break Ruby':a.kind==='tree'?'Chop tree':'Mine crystals'):b?'B   Build ahead':'';
+if(action){rect(m-101,n+31,202,36,'#122749de',9);txt(action,m,n+49,16)}
+if(notice>0||p.wait){rect(m-180,h-148,360,38,'#102342eb',10);txt(p.wait?'Cloud rescue…':message,m,h-129,16,'#ffdb70')}
+rect(17,107,205,87,'#102342da',11);txt('V   Switch view',31,125,14,'white','left');txt('G   Garden • 3 blocks',31,150,14,'white','left');txt('F   Fortify • 1 crystal',31,175,14,'white','left')
+rect(m-319,h-94,638,71,'#102342f5',14)
+;[['B   BRIDGE',wood+' blocks'],['E   PULSE','Power '+level],['U   UPGRADE',level===4?'Max level':ore+' / 3 crystals'],['SPACE','Jump']].forEach(([k,v],i)=>{let x=m-240+i*160;txt(k,x,h-70,14,'#8ddfff');txt(v,x,h-45,18)})
+}else{
+let x=mode==='menu'?max(34,w*.06):m-232,y=n-257
+rect(0,0,w,h,mode==='menu'?'#17245420':'#10214291')
+rect(x,y+7,464,514,'#12203d',25);rect(x,y,464,514,'#13284af7',25)
+let mid=x+232,menu=mode==='menu',paused=mode==='paused',win=mode==='won'
+txt(menu?'S K Y   I S L E S':paused?'TAKE A BREATHER':win?'RUBY SHATTERED':'HOME CRYSTAL DOWN',mid,y+44,15,'#78e7e5')
+let title=menu?'CLOUDBREAK':paused?'PAUSED':win?'VICTORY!':'ROUND OVER'
+txt(title,mid,y+107,51,'#356396');txt(title,mid,y+102,51,'#fff8d9')
+txt(menu||paused?'Mine gold in the middle. Break the red crystal.':Math.ceil(elapsed)+' seconds   •   '+score+' wins',mid,y+158,17,'#d4edff')
+;[['WASD','Move   •   Space to jump'],['Arrows','Look around or drag the mouse'],['Hold B','Build straight ahead as you walk'],['Hold E','Gather, stun Flint or hit Ruby'],['U','Spend 3 crystals for more power']].forEach(([k,v],i)=>{let yy=y+202+i*32;txt(k,x+33,yy,15,'#ffda68','left');txt(v,x+129,yy,15,'white','left',600)})
+if(menu){button(x+22,y+370,180,55,'Online duel',()=>{mode='lobby';status=''});button(x+211,y+370,103,55,'Solo',()=>begin(false),'#83e6dc');button(x+323,y+370,119,55,'Practice',()=>begin(true),'#cce5f7')}
+else{button(x+28,y+370,252,55,paused?'Resume':win&&stage<3&&!practice?'Next challenge':'Play again',()=>{if(paused){mode='play';lock()}else{if(win&&!practice)stage=min(3,stage+1);begin(practice)}});button(x+291,y+370,145,55,'Main menu',()=>{mode='menu';reset()},'#83e6dc')}
+if(menu)button(x+483,y+447,234,40,['V   First person','V   Chase camera','V   Overhead'][third],()=>third=(third+1)%3,'#fff4ce');if(!menu)txt('Rival   •   '+['','Easy','Normal','Brave'][stage],x+154,y+467,17);else button(x+28,y+447,252,40,'Rival   •   '+['','Easy','Normal','Brave'][stage],()=>{if(mode==='menu')stage=stage%3+1;else return},'#cce5f7')
+button(x+291,y+447,145,40,sound?'Sound on':'Sound off',()=>{sound=!sound;tone(550)},'#cce5f7')
+}
+g.restore()}
+function pause(){if(role){for(let k in keys)keys[k]=false;drag=null;return}if(mode==='play'){drag=null;mode='paused';document.exitPointerLock?.();for(let k in keys)keys[k]=false}}
+function lock(){c.focus?.()}
+let drag=null
+c.addEventListener('pointerdown',e=>{let x=e.offsetX*W/innerWidth/S,y=e.offsetY*H/innerHeight/S
+let b=buttons.find(b=>x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h)
+if(b){b.fn();return}
+if(mode==='play'){drag=[e.clientX,e.clientY];c.setPointerCapture?.(e.pointerId)}})
+on('pointermove',e=>{if(!drag||mode!=='play')return;p.yaw+=(e.clientX-drag[0])*.006;p.pitch=clamp(p.pitch+(e.clientY-drag[1])*.005,-.75,1);if(role==='guest'){guestYaw=p.yaw;guestPitch=p.pitch}drag=[e.clientX,e.clientY]})
+on('pointerup',()=>drag=null);on('blur',pause)
+on('keydown',e=>{let k=e.key.toLowerCase();if([' ','arrowleft','arrowright','arrowup','arrowdown'].includes(k))e.preventDefault()
+if(k==='v'&&!e.repeat)third=(third+1)%3;if(role&&k==='escape')return;if(k==='escape'||k==='p'){if(!e.repeat){if(mode==='paused')mode='play';else pause()}return}
+if(mode==='play'){keys[k]=true;if(!e.repeat&&actions.includes(k)){if(role==='guest')steps.push(k);else act(k)}}})
+on('keyup',e=>keys[e.key.toLowerCase()]=false)
+function frame(now){let dt=min(.05,(now-last)/1000);last=now;clock+=dt;if(mode==='play'&&role!=='guest')tick(dt);network(dt);draw();requestAnimationFrame(frame)}
+requestAnimationFrame(frame)
+</script></html>
