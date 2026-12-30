@@ -4,7 +4,7 @@
 <canvas id="game" tabindex="0" aria-label="Cloudbreak floating island adventure"></canvas>
 <script>
 'use strict';
-const VERSION='4.2';
+const VERSION='5.0';
 const c=document.getElementById('game'),g=c.getContext('2d'),PI=Math.PI,{sin,cos,abs,hypot,max,min,floor,round}=Math,clamp=(n,a,b)=>min(b,max(a,n)),keys={},on=(k,f)=>addEventListener(k,f)
 let W,H,S,clock=0,last=0,sound=true,audio,buttons=[],mode='menu'
 function resize(){let d=min(1.5,devicePixelRatio||1);W=c.width=round(innerWidth*d);H=c.height=round(innerHeight*d);c.style.width=innerWidth+'px';c.style.height=innerHeight+'px';S=min(W/980,H/610)}
@@ -18,9 +18,13 @@ const BIRDS=[
 {id:'ruru',mi:'Ruru',en:'Morepork',fact:'This small owl is named after its night call. Listen for ru-ru!',body:'#6b4a33',head:'#7d583d',belly:'#b08a62',beak:'#d9cfa8',tail:'#573a27',eye:'#ffd84a'},
 {id:'takahe',mi:'Takahē',en:'South Island takahē',fact:'People thought takahē were extinct, until some were found again in Fiordland in 1948.',body:'#2457a8',head:'#1f4b95',belly:'#2f7f72',beak:'#e5383b',tail:'#2f7f72',big:1},
 {id:'kotare',mi:'Kōtare',en:'Kingfisher',fact:'It sits very still on a perch, then dives to grab its food.',body:'#1f9aa8',head:'#1a7f9d',belly:'#f1d9a5',beak:'#22252e',tail:'#17768a',long:1}]
-const save={v:1,birds:[],losses:0}
+const save={v:1,birds:[],losses:0,solved:[],gems:[],blocks:30,home:[]}
 let third=0,stage=1,touch=false
-try{let q=JSON.parse(localStorage.cloudbreak||'{}');if(q&&typeof q==='object'){if(Array.isArray(q.birds))save.birds=BIRDS.map(b=>b.id).filter(i=>q.birds.includes(i));save.losses=clamp(floor(+q.losses)||0,0,2);stage=clamp(floor(+q.stage)||1,1,3);third=clamp(floor(+q.third)||0,0,2);if(q.sound===false)sound=false}}catch{}
+try{let q=JSON.parse(localStorage.cloudbreak||'{}');if(q&&typeof q==='object'){if(Array.isArray(q.birds))save.birds=BIRDS.map(b=>b.id).filter(i=>q.birds.includes(i));save.losses=clamp(floor(+q.losses)||0,0,2);stage=clamp(floor(+q.stage)||1,1,3);third=clamp(floor(+q.third)||0,0,2);if(q.sound===false)sound=false
+let ids=l=>Array.isArray(l)?[...new Set(l)].filter(i=>Number.isInteger(i)&&i>=0&&i<9):[];save.solved=ids(q.solved);save.gems=ids(q.gems)
+save.blocks=Number.isFinite(q.blocks)?clamp(floor(q.blocks),0,99999):30+min(10,max(0,floor(+localStorage.cloudwins)||0))*5
+if(Array.isArray(q.home)){let seen=new Set;save.home=q.home.filter(b=>Array.isArray(b)&&b.length===4&&b.every(Number.isInteger)&&abs(b[0])<=8&&abs(b[2])<=8&&b[1]>=0&&b[1]<7&&b[3]>=0&&b[3]<15&&!seen.has(b.slice(0,3)+'')&&seen.add(b.slice(0,3)+'')).slice(0,800)}}
+else throw 0}catch{}
 function keep(){try{localStorage.cloudbreak=JSON.stringify({...save,stage,third,sound})}catch{}}
 function tone(f,t=.13){if(!sound)return;try{audio??=new AudioContext;if(audio.state==='suspended')audio.resume();let a=audio.createOscillator(),v=audio.createGain();a.frequency.value=f;a.type='triangle';a.connect(v);v.connect(audio.destination);v.gain.setValueAtTime(.12,audio.currentTime);v.gain.exponentialRampToValueAtTime(.001,audio.currentTime+t);a.start();a.stop(audio.currentTime+t)}catch{}}
 function rect(x,y,w,h,col,r=0){g.fillStyle=col;g.beginPath();if(g.roundRect)g.roundRect(x,y,w,h,r);else g.rect(x,y,w,h);g.fill()}
@@ -30,7 +34,7 @@ function button(x,y,w,h,t,fn,color='#ffce50'){rect(x,y+5,w,h,'#142747',13);rect(
 function pad(x,y,r,t,sub,k,color){let on=keys[k];g.globalAlpha=on?1:.86;g.fillStyle='#142747';g.beginPath();g.arc(x,y+(on?2:5),r,0,7);g.fill();g.fillStyle=color;g.beginPath();g.arc(x,y+(on?2:0),r,0,7);g.fill();g.globalAlpha=1;txt(t,x,y-(sub?7:0),17,'#142747');if(sub)txt(sub,x,y+13,13,'#142747');buttons.push({x:x-r,y:y-r,w:r*2,h:r*2,hold:k})}
 const RUBY=[0,5,9,14];let walks={},unlocked,tiles,props,p,bot,blue,red,wood,ore,level,elapsed,cool,message,notice,flash,swing,regen,particles,score=0,awake=false,floats=[],met=null,shield=0,mined=0,seals=new Set
 let role='',peer,link,room='',status='',generation=0,remote={},remoteKeys={},steps=[],sent=0,seen=0,guestYaw=Math.PI,guestPitch=.15,plots=[],plant=0
-function leave(note=''){generation++;role='';for(let k in keys)keys[k]=false;link=null;peer?.destroy();peer=null;room='';status=note;mode=note?'lobby':'menu';reset()}
+function leave(note=''){place='classic';generation++;role='';for(let k in keys)keys[k]=false;link=null;peer?.destroy();peer=null;room='';status=note;mode=note?'lobby':'menu';reset()}
 function openRoom(host){
 let code=host?Array.from(crypto.getRandomValues(new Uint8Array(8)),v=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[v%32]).join(''):(prompt('Enter the eight-character room code')||'').trim().toUpperCase()
 if(!/^[A-Z2-9]{8}$/.test(code)){status='Enter an eight-character code.';return}
@@ -75,10 +79,231 @@ p.yaw=guestYaw;p.pitch=guestPitch
 if(clock-sent>.033){sent=clock;link.send({type:'input',k:controls.filter(k=>keys[k]),a:steps.splice(0),y:guestYaw,v:guestPitch})}}
 else if(clock-sent>.045){sent=clock;sendState()}}
 
+// ---------- Island voyage: nine puzzle islands. Nothing is timed, and every step can be undone. ----------
+// Map letters: g ground, S start, B beacon, T tree, O stone, # rock, _ plate, K seed, x crumbling tile, P pounamu, F Flint,
+// 1-4 levers, w y k u colour crystals, / \ mirrors, > < lamps, E light eye, p q scales, a-d rising bridges, 5-9 are set by "weights".
+const ISLES=[
+{name:'First Light',look:'meadow',wood:4,task:'Build bridges to the beacon',map:`
+...ggg...
+...gBg...
+...ggg...
+.........
+.........
+.........
+ggg...gTg
+gPg...ggg
+ggg...ggg
+.........
+.........
+...ggg...
+...gSg...
+...gTg...`,hints:['Chop the tree behind you for 8 blocks.','Face the gap and hold Build as you walk forward.','The beacon is straight ahead. The green pounamu is on the left island.']},
+{name:'Stepping Stones',look:'sand',wood:10,task:'10 blocks, no trees. Plan your route',map:`
+.......ggBg
+...........
+ggg........
+....gggg...
+...........
+...........
+.....g.....
+gg...g..gPg
+.....g..ggg
+...........
+gSg........`,hints:['Every island you cross is a gap you do not have to fill. Which islands point the way you want to go?','Head for the tall thin island first, then walk along it.','From the thin island go straight up to the long one, walk to its right end, then go up to the beacon. That takes 8 blocks.']},
+{name:'Stone Garden',look:'forest',wood:0,task:'Push a stone onto each plate',map:`
+.....B.....
+.....a.....
+.....a.....
+..ggggggg..
+..g#gg_#g..
+..ggOgggg..
+P.gg#gOgg..
+..g_gg#gg..
+..ggOgggg..
+..gggSggg..`,hints:['Stand behind a stone and press Pulse. It slides one square away from you.','There are three stones but only two plates. A stone pushed off the edge fills the gap and becomes a path.','Stuck in a corner? Undo takes back one push at a time.']},
+{name:'Colour Song',look:'blossom',wood:0,task:'Read the sign, then ring the crystals in order',map:`
+.....gBg.....
+......a......
+......a......
+......a......
+ggg..ggg..ggg
+gwgggggggggyg
+ggg..Igg..ggg
+......g......
+gggg.ggg.gggg
+guggggggggkgg
+gggP.gSg.gggg`,sign:'Whero sings first. Kikorangi sings last. Kākāriki sings straight after whero. Where does kōwhai fit?',hints:['Whero is red, kōwhai is yellow, kākāriki is green and kikorangi is blue.','You know first, second and last. Only one place is left for kōwhai.','Whero, kākāriki, kōwhai, kikorangi.']},
+{name:'Crumble Crossing',look:'ash',wood:0,task:'Collect every seed. Tiles crumble behind you',map:`
+...gBg...
+....a....
+....a....
+..ggggg..
+..xxxKx..
+..Kx#xx..
+..Pxxx#..
+..#xKxx..
+..xxx#K..
+..gggSg..`,hints:['A tile only crumbles after you step off it, so stop and plan as long as you like.','Try collecting the seed on the right first, then work across to the left.','If you get stuck, Undo rebuilds one tile at a time.']},
+{name:'Mirror Lake',look:'dusk',wood:0,task:'Turn the mirrors to light both eyes',map:`
+.....gBg.....
+......a......
+......a......
+.gggggg\\ggg<.
+.g.g./gg.g.g.
+.>ggggggggg/.
+.g.g.Egg.g.g.
+.ggEgggggggg.
+.g.g./g\\.g.g.
+.gg/ggggggg\\.
+.gggggggggPg.
+.....gSg.....`,hints:['Press Pulse beside a mirror to turn it. Watch where the beam goes.','Take one lamp at a time. Follow its beam to the first mirror it meets, then turn that one.','Work backwards. Stand at an eye and look for a mirror in line with it, then find what could light that mirror.']},
+{name:'Balance Bay',look:'sand',wood:0,task:'Load both scales with exactly the right weight',weights:true,scales:{p:9,q:8},map:`
+......gBg.....
+.......a......
+.......a......
+.gggggggggggg.
+.gppggggggqqg.
+.gggggggggggg.
+.gg2gg5gg3ggg.
+.gggggggggggg.
+.ggg6gggg4gggP
+.gggggggggggg.
+......gSg.....`,hints:['The left scale needs 9 and the right scale needs 8. Each holds two stones.','List the pairs that make 9. Then check whether the stones left over can make 8.','4 and 5 make 9. That leaves 2 and 6 to make 8. The 3 is a trick.']},
+{name:'Four Levers',look:'snow',wood:0,task:'Each lever moves more than one bridge',levers:{1:'a',2:'b',3:'ac',4:'bd'},map:`
+.g4g.........gBg.
+.gPg.........ggg.
+..c...........d..
+..c...........d..
+..c...........d..
+.ggg...ggg...ggg.
+.g2gaaagggbbbg3g.
+.ggg...g1g...ggg.
+.......gSg.......`,hints:['Pull a lever and look around. Which bridges moved?','The right lever raises the far left bridge, but drops the near left one. You can raise that again.','Pull: start, left, right, start, far left, left. Then cross to the right.']},
+{name:"Flint's Keep",look:'night',wood:0,task:'Open both gates, and mind Flint',map:`
+......gBg......
+.......a.......
+.......b.......
+.gggg.ggg.gggg.
+.g_gggggggg\\gE.
+.gggg.gFg.gggg.
+.ggOg.ggg.g/g<.
+.gggg.ggg.gggg.
+...P..ggg......
+......gSg......`,hints:['Flint only guards the middle. Stun him and he rests for a while.','On the left, push the stone onto the plate. On the right, turn the mirrors.','If Flint catches you, you start from the entrance, but everything you solved stays solved.']}]
+ISLES[0].gates={};ISLES[1].gates={};ISLES[2].gates={a:{plates:1}};ISLES[3].gates={a:{song:1}};ISLES[4].gates={a:{seeds:1}};ISLES[5].gates={a:{eye:1}};ISLES[6].gates={a:{scales:1}};ISLES[7].gates={a:{on:1},b:{on:1},c:{on:1},d:{on:1}};ISLES[8].gates={a:{plates:1},b:{eye:1}}
+const LOOK={meadow:{top:['#7ccf50','#70c446','#93da5c'],side:'#5aa838',mood:[1,1,1],tree:0},sand:{top:['#f0d58a','#e8c974','#f6e0a0'],side:'#c99d55',mood:[1.02,1,.97],tree:0},forest:{top:['#5fae57','#55a34f','#6fbd62'],side:'#3f8646',mood:[.94,1,1],tree:0},blossom:{top:['#8fd873','#84cf69','#a2e386'],side:'#5fae52',mood:[1.02,.96,1.02],tree:2},ash:{top:['#8b8496','#7f788b','#9a93a5'],side:'#5d5668',mood:[1,.88,.82],tree:1},dusk:{top:['#7fb98a','#74ae80','#90c89a'],side:'#4f8a66',mood:[1,.76,.74],tree:0},snow:{top:['#eef5fb','#e1ecf6','#fbfdff'],side:'#a9c3da',mood:[.93,.98,1.04],tree:0},night:{top:['#6f8f86','#66857d','#7d9d93'],side:'#46635f',mood:[.55,.6,.88],tree:1}}
+const TAE={w:['whero','#f0374f',523],k:['kākāriki','#35c464',659],y:['kōwhai','#ffc928',784],u:['kikorangi','#3aa0ff',988]},SONG='wkyu'
+let place='classic',V=null,card=null,reward=null
+const cellKey=(x,z)=>x+','+z
+function loadIsle(i){
+let def=ISLES[i],rows=def.map.trim().split('\n'),mid=floor(max(...rows.map(r=>r.length))/2)
+V={i,def,s:{seq:'',on:{},seeds:0},plates:[],scales:{p:[],q:[]},lifts:[],crumbs:[],hist:[],beams:[],lit:false,got:false,seeds:0,flint:null,last:'',start:{x:0,z:0},step:null}
+wood=def.wood;ore=0;level=1
+let has=k=>props.push(k)
+rows.forEach((r,y)=>[...r].forEach((ch,c)=>{let x=c-mid,z=rows.length-1-y;if(ch==='.')return
+if('abcd'.includes(ch)){V.lifts.push({x,z,g:ch});return}
+put(x,z,ch==='x'||ch==='K'?'crumb':'isle')
+let add=(kind,more)=>props.push({x,z,kind,wait:0,...more})
+if(ch==='S')V.start={x,z};else if(ch==='B')add('beacon');else if(ch==='T')add('tree');else if(ch==='O')add('stone');else if(ch==='#')add('rock');else if(ch==='_')V.plates.push({x,z})
+else if(ch==='K'){add('seed');V.seeds++}else if(ch==='P'){if(!save.gems.includes(i))add('pounamu')}else if(ch==='F')V.flint={x,z};else if(ch==='I')add('sign');else if(TAE[ch])add('chime',{c:ch})
+else if(ch==='p'||ch==='q')V.scales[ch].push({x,z});else if(ch==='/'||ch==='\\')add('mirror',{m:ch});else if(ch==='>'||ch==='<')add('lamp',{dx:ch==='>'?1:-1});else if(ch==='E')add('eye')
+else if(/\d/.test(ch)){if(def.weights)add('stone',{n:+ch});else add('lever',{n:+ch})}}))
+for(let t of tiles.values()){let d=0;while(d<4&&[[1,0],[-1,0],[0,1],[0,-1]].every(([a,b])=>tile(t.x+a*(d+1),t.z+b*(d+1))))d++;t.d=d}
+p=actor(V.start.z);p.x=V.start.x;bot=actor(0);if(V.flint){bot.x=V.flint.x;bot.z=V.flint.z;bot.yaw=PI}else bot.wait=1e9
+blue.x=red.x=999;refresh(true)}
+const at=(x,z)=>props.find(q=>q.x===x&&q.z===z&&!q.wait),stoneOn=c=>props.find(q=>q.kind==='stone'&&q.x===c.x&&q.z===c.z)
+const weigh=k=>V.scales[k].reduce((n,c)=>n+(stoneOn(c)?.n||0),0)
+function traceBeams(){V.beams=[];let eyes=props.filter(q=>q.kind==='eye');for(let q of eyes)q.lit=false
+for(let q of props)if(q.kind==='lamp'){let x=q.x,z=q.z,dx=q.dx,dz=0,ax=x,az=z
+for(let n=0;n<90;n++){x+=dx;z+=dz;let h=at(x,z),stop=!h&&n%30===29;if(h&&!['seed','pounamu'].includes(h.kind)||stop){V.beams.push([ax,az,x,z]);ax=x;az=z;if(h?.kind==='mirror'){[dx,dz]=h.m==='/'?[dz,dx]:[-dz,-dx]}else{if(h?.kind==='eye')h.lit=true;break}}}}
+V.lit=eyes.length>0&&eyes.every(q=>q.lit)}
+function gateOpen(g){let w=V.def.gates[g];return w.plates?V.plates.every(stoneOn):w.song?V.s.seq===SONG:w.seeds?V.s.seeds>=V.seeds:w.eye?V.lit:w.scales?Object.keys(V.scales).every(k=>weigh(k)===V.def.scales[k]):!!V.s.on[g]}
+function refresh(quiet){traceBeams();for(let g of Object.keys(V.def.gates)){let up=gateOpen(g),moved=false;for(let l of V.lifts)if(l.g===g){let t=tile(l.x,l.z);if(up&&!t){put(l.x,l.z,'lift');tile(l.x,l.z).born=quiet?-9:clock+abs(l.z)*.05;moved=true}else if(!up&&t?.t==='lift'){tiles.delete(cellKey(l.x,l.z));burst(l,'#9fb6d8');moved=true}}
+if(moved&&!quiet){tone(up?587:220,.3);if(up)say('A bridge rises!')}}}
+function snap(){return JSON.stringify({t:[...tiles.values()],q:props,s:V.s,wood,x:p.x,z:p.z,yaw:p.yaw,step:V.step})}
+function remember(){V.hist.push(snap());if(V.hist.length>300)V.hist.shift()}
+function restore(j){let q=JSON.parse(j);tiles.clear();for(let t of q.t)tiles.set(cellKey(t.x,t.z),t);props=q.q;for(let a of props)if(a.kind==='pounamu'&&V.got)a.wait=1e9;V.s=q.s;wood=q.wood;p.x=q.x;p.z=q.z;p.y=p.v=0;p.yaw=q.yaw;p.wait=0;V.step=q.step;particles=[];refresh(true)}
+function undo(){if(!V.hist.length)return say('Nothing to undo');restore(V.hist.pop());tone(300);say('Undone')}
+function again(){let got=V.got;reset();V.got=got;say('Fresh start')}
+function showCard(title,text,small){card={title,text,small};release();mode='card';tone(660)}
+function hint(){let h=V.def.hints,n=V.hint=min(h.length,(V.hint||0)+1);showCard('HINT '+n+' OF '+h.length,h[n-1],n<h.length?'Press Hint again for a bigger clue.':'That is the biggest clue.')}
+function puzzle(a){
+if(a.kind==='beacon'){finish();return}
+if(a.kind==='sign'){showCard('THE SIGN SAYS',V.def.sign);return}
+if(a.kind==='pounamu'){a.wait=1e9;V.got=true;if(!save.gems.includes(V.i)){save.gems.push(V.i);save.blocks+=15}keep();burst(a,'#2fc48d');tone(1047,.3);say('Pounamu found!   +15 home blocks');return}
+if(a.kind==='lever'){remember();for(let g of V.def.levers[a.n])V.s.on[g]=!V.s.on[g];a.on=!a.on;tone(392);refresh();return}
+if(a.kind==='mirror'){remember();a.m=a.m==='/'?'\\':'/';tone(494);let was=V.lit;refresh();return}
+if(a.kind==='chime'){remember();let c=a.c,next=SONG[V.s.seq.length];tone(TAE[c][2],.6);burst(a,TAE[c][1]);if(V.s.seq===SONG)return
+if(c===next){V.s.seq+=c;say(TAE[c][0]+'!   '+V.s.seq.length+' of 4')}else{V.s.seq=c===SONG[0]?c:'';say('Not that order. Have another read')}refresh();return}
+if(a.kind==='stone'){let dx=a.x-p.x,dz=a.z-p.z,X=abs(dx)>abs(dz)?Math.sign(dx):0,Z=X?0:Math.sign(dz)||1,x=a.x+X,z=a.z+Z
+if(at(x,z)&&at(x,z).kind!=='seed')return say('Something is in the way')
+if(V.lifts.some(l=>l.x===x&&l.z===z)&&!tile(x,z))return say('That gap needs a bridge')
+remember();a.px=a.x;a.pz=a.z;a.moved=clock;a.x=x;a.z=z
+if(!tile(x,z)){props.splice(props.indexOf(a),1);put(x,z,'fill');burst(a,'#aab0c4');tone(131,.3);say('The stone fills the gap')}else tone(196,.18)
+refresh();return}
+say(a.kind==='lamp'?'The lamp shines one way':a.kind==='eye'?'It wants light':'A solid rock')}
+const TOUCHY=['beacon','sign','pounamu','lever','mirror','chime','stone','lamp','eye']
+function voyageTick(dt){
+let cx=round(p.x),cz=round(p.z),t=tile(cx,cz)
+if(t&&hypot(p.x-cx,p.z-cz)<.44){let k=cellKey(cx,cz)
+if(V.step!==k){if(V.step&&(t.t==='crumb'||tiles.get(V.step)?.t==='crumb')){let now=[p.x,p.z];[p.x,p.z]=V.step.split(',').map(Number);remember();[p.x,p.z]=now}
+if(V.step){let o=tiles.get(V.step);if(o?.t==='crumb'){tiles.delete(V.step);burst(o,'#8b8496');tone(150,.12)}}V.step=k
+let q=props.find(q=>q.kind==='seed'&&!q.wait&&q.x===cx&&q.z===cz);if(q){q.wait=1e9;V.s.seeds++;burst(q,'#ffd257');tone(700+V.s.seeds*90);say('Seed '+V.s.seeds+' of '+V.seeds);refresh()}}}
+for(let q of props)if(q.kind==='tree'&&q.wait>13)q.wait=6
+if(!V.flint)return
+if(bot.wait){bot.wait=max(0,bot.wait-dt);if(!bot.wait){bot=actor(V.flint.z);bot.x=V.flint.x;bot.yaw=PI}return}
+let safe=p.wait||dist(p,V.start)<1.6,chase=!safe&&dist(bot,p)<4.6&&dist(p,V.flint)<5.5,goal=chase?p:V.flint,l=dist(bot,goal)
+if(chase&&l<1.35){bot.yaw=Math.atan2(p.x-bot.x,p.z-bot.z);if(elapsed>=nextHit){nextHit=elapsed+1.6;p.hp--;bot.hit=clock;flash=.22;float(p,'-1','#ffb0b0');tone(98);if(p.hp<=0){p.wait=1.6;say('Back to the entrance')}}}
+else if(l>.1){bot.yaw=Math.atan2(goal.x-bot.x,goal.z-bot.z);let s=min(l,dt*1.7),x=bot.x+(goal.x-bot.x)/l*s,z=bot.z+(goal.z-bot.z)/l*s;if(tile(x,z)){bot.x=x;bot.z=z}else if(tile(x,bot.z))bot.x=x;else if(tile(bot.x,z))bot.z=z;if(chase)nextHit=max(nextHit,elapsed+.5)}}
+function finish(){let i=V.i,first=!save.solved.includes(i),was=save.solved.length;if(first)save.solved.push(i);let n=first?20:5;save.blocks+=n;reward={i,first,n,news:first?PIECES.filter(q=>q.need===was+1).map(q=>q.name):[],grow:first&&homeRadius(was+1)>homeRadius(was),got:save.gems.includes(i)};keep();release();mode='restored';V.done=clock;[523,659,784,1047].forEach((f,k)=>setTimeout(()=>tone(f,.4),k*130))}
+const unlockedIsle=i=>i===0||save.solved.includes(i-1)||save.solved.includes(i),nextIsle=()=>{let i=ISLES.findIndex((_,k)=>!save.solved.includes(k));return i<0?0:i}
+function startIsle(i){if(!unlockedIsle(i))return;release();place='voyage';isle=i;practice=false;reset();mode='play';nextHit=0;lock();tone(523);if(V.def.sign||i===0)say(i===0?'Haere mai! Light the beacon to restore the island':'Find the sign and read it');else say(V.def.name)}
+let isle=0
+function voyageKey(k){if(k==='z')undo();else if(k==='r')again();else if(k==='h')hint();else return 'ufg'.includes(k)||k==='q';return true}
+function toMenu(){release();place='classic';mode='menu';reset()}
+// ---------- Home island: build with blocks earned everywhere else. It is saved after every change. ----------
+const PIECES=[{name:'Timber',c:'#c98d54',h:1,need:0},{name:'Stone',c:'#99a2b5',h:1,need:0},{name:'Turf',c:'#7ccf50',h:1,need:0},{name:'Step',c:'#e3b06c',h:.5,need:0},{name:'Fence',c:'#8a5a38',h:1,need:1},{name:'Window',c:'#a8e6ff',h:1,need:2},{name:'Flowers',c:'#ff8fc4',h:0,need:3},{name:'Red',c:'#e8465a',h:1,need:4},{name:'Yellow',c:'#ffd04a',h:1,need:4},{name:'Blue',c:'#3f93f0',h:1,need:4},{name:'Lantern',c:'#ffd27a',h:0,need:5},{name:'Thatch',c:'#d9b65e',h:1,need:6},{name:'Crystal',c:'#46dcf5',h:1,need:7},{name:'Flag',c:'#ff5670',h:0,need:8},{name:'Pounamu',c:'#25a777',h:1,need:9}]
+const TALL=7,LIMIT=800,homeRadius=n=>5+floor(n/3)
+let blocks=new Map,pickType=0,taking=false,aim=null,homeAt=null
+const bkey=(x,y,z)=>x+','+y+','+z,pieceAt=(x,y,z)=>PIECES[blocks.get(bkey(x,y,z))]
+function loadHome(){let r=homeRadius(save.solved.length);for(let x=-r;x<=r;x++)for(let z=-r;z<=r;z++)if(abs(x)+abs(z)<=2*r-2){put(x,z,'isle');tile(x,z).d=min(3,2*r-2-abs(x)-abs(z),r-abs(x)+1,r-abs(z)+1)}
+blocks=new Map(save.home.map(([x,y,z,t])=>[bkey(x,y,z),t]))
+p=actor(0);if(homeAt&&tile(homeAt.x,homeAt.z))Object.assign(p,homeAt);else{p.z=-r+2;p.pitch=.35}p.y=topAt(p.x,p.z);bot=actor(0);bot.wait=1e9;blue.x=red.x=999;wood=0;V=null}
+function topAt(x,z,below=99){let t=0,X=round(x),Z=round(z);for(let y=0;y<TALL;y++){let q=pieceAt(X,y,Z);if(q?.h&&y+q.h<=below)t=max(t,y+q.h)}return t}
+function near(x,z,f){for(let a of [-.27,.27])for(let b of [-.27,.27])if(f(round(x+a),round(z+b)))return true;return false}
+function bumps(x,z,y,lift=.55){return near(x,z,(X,Z)=>{for(let k=0;k<TALL;k++){let q=pieceAt(X,k,Z);if(q?.h&&k+q.h>y+lift&&k<y+1.55)return true}return false})}
+function floorAt(x,z,y){let t=0;near(x,z,(X,Z)=>{t=max(t,topAt(X,Z,y+.55));return false});return t}
+function homeTick(dt){elapsed+=dt;notice-=dt;swing=max(0,swing-dt);for(let q of particles){q.x+=q.dx*dt;q.z+=q.dz*dt;q.y+=q.v*dt;q.v-=9*dt;q.t-=dt}particles=particles.filter(q=>q.t>0)
+let key=k=>keys[k]?1:0;p.yaw+=(key('arrowright')-key('arrowleft'))*dt*2.25;p.pitch=clamp(p.pitch+(key('f')-key('r'))*dt*1.3,-1.1,1.3)
+let f=key('w')-key('s'),s=key('d')-key('a'),v=dt*4.2/max(1,hypot(f,s)),x=p.x+v*(f*sin(p.yaw)+s*cos(p.yaw)),z=p.z+v*(f*cos(p.yaw)-s*sin(p.yaw)),stuck=bumps(p.x,p.z,p.y)
+if((f||s)&&tile(x,p.z)&&(stuck||!bumps(x,p.z,p.y)))p.x=x
+if((f||s)&&tile(p.x,z)&&(stuck||!bumps(p.x,z,p.y)))p.z=z
+let g=floorAt(p.x,p.z,p.y);if(keys[' ']&&p.y<=g+.01)p.v=6.1
+p.v-=16*dt;let y=p.y+p.v*dt;if(p.v>0&&near(p.x,p.z,(X,Z)=>{for(let k=0;k<TALL;k++){let q=pieceAt(X,k,Z);if(q?.h&&k>=p.y+1.5&&k<y+1.62)return true}return false})){p.v=0;y=p.y}
+if(y<=g){y=g;p.v=0}p.y=y}
+// Follow a ray from the camera through a point on the screen to the first block or the ground.
+function ray(px,py){let X=(px-W/2)/F,Y=(H/2-py)/F,y=Y*cp-sp,d=Y*sp+cp,v=[X*cy+d*sy,y,-X*sy+d*cy],l=hypot(...v);v=v.map(n=>n/l)
+for(let t=third?1.5:.2;t<14;t+=.03){let a=cam.x+v[0]*t,b=cam.y+v[1]*t,c=cam.z+v[2]*t,x=round(a),z=round(c)
+if(b<0){if(!tile(x,z)||hypot(x-p.x,z-p.z)>7)return null;return {hit:null,free:[x,0,z]}}
+let k=floor(b),q=pieceAt(x,k,z);if(q&&b-k<=max(q.h,.6)){if(hypot(x-p.x,k-p.y,z-p.z)>7)return null
+let o=[a-x,(b-k)/max(q.h,.6)-.5,c-z].map((n,i)=>-v[i]*n>=0||abs(n)>.42?n:n*.5),m=abs(o[0])>abs(o[1])?(abs(o[0])>abs(o[2])?0:2):abs(o[1])>abs(o[2])?1:2,free=[x,k,z];free[m]+=Math.sign(o[m])||1;return {hit:[x,k,z],free}}}
+return null}
+function storeHome(){save.home=[...blocks].map(([k,t])=>[...k.split(',').map(Number),t]);keep()}
+function build(a){swing=.25;if(!a)return say('Look at the ground or a block');let [x,y,z]=a.free,q=PIECES[pickType]
+if(!tile(x,z)||y<0||y>=TALL)return say(y>=TALL?'That is as high as it goes':'Keep it on the island');if(blocks.has(bkey(x,y,z)))return
+if(save.blocks<1)return say('Out of blocks. Restore islands or battle Flint for more');if(blocks.size>=LIMIT)return say('The island is full. Take some blocks back first')
+if(q.h&&abs(x-p.x)<.78&&abs(z-p.z)<.78&&y<p.y+1.6&&y+q.h>p.y+.02)return say('You are standing there')
+blocks.set(bkey(x,y,z),pickType);save.blocks--;particles.push(...[0,1,2,3,4,5].map(i=>({x,z,y:y+.5,dx:sin(i)*2,dz:cos(i)*2,v:2,t:.35,col:q.c})));tone(240+y*40);storeHome()}
+function take(a){swing=.25;if(!a?.hit)return say('Look at a block to take it back');let k=bkey(...a.hit);blocks.delete(k);save.blocks++;tone(180);storeHome()}
+const havePieces=()=>PIECES.filter(q=>q.need<=save.solved.length).length
+function homeKey(k){if(k==='e'){taking?take(aim):build(aim)}else if(k==='q')take(aim);else if(k==='x')taking=!taking;else if(k==='['||k===']'){taking=false;let n=havePieces();pickType=(pickType+(k===']'?1:n-1))%n}else if(/^\d$/.test(k)){let i=(+k+9)%10;if(i<havePieces()){pickType=i;taking=false}}}
+function goHome(){release();place='home';practice=false;reset();mode='play';lock();tone(523);say(save.home.length?'Haere mai! Welcome home':'This island is yours. Build anything you like')}
+function leaveHome(){homeAt={x:p.x,z:p.z,yaw:p.yaw,pitch:p.pitch}}
+
 const tile=(x,z)=>tiles.get(round(x)+','+round(z)),put=(x,z,t)=>tiles.set(x+','+z,{x,z,t}),dist=(a,b)=>hypot(a.x-b.x,a.z-b.z)
 function actor(z){return {x:0,z,y:0,v:0,hp:5,wait:0,yaw:0,pitch:.15}}
 function reset(){
-plots=[];tiles=new Map;props=[];particles=[];p=actor(0);bot=actor(24);blue={x:0,z:-2,hp:6};red={x:0,z:26,hp:RUBY[stage]};bot.hp=4+stage;floats=[];awake=false;met=null;mined=0;walks={};seals=new Set;unlocked=false;wood=6;ore=0;level=1;elapsed=cool=notice=flash=swing=regen=0
+plots=[];tiles=new Map;props=[];particles=[];p=actor(0);bot=actor(24);blue={x:0,z:-2,hp:6};red={x:0,z:26,hp:RUBY[stage]};bot.hp=4+stage;unlocked=false;wood=6;ore=0;level=1;elapsed=cool=notice=flash=swing=regen=0;floats=[];awake=false;met=null;mined=0;walks={};seals=new Set;tiles=new Map;V=null;if(place==='voyage'){loadIsle(isle);return}if(place==='home'){loadHome();return}unlocked=false;wood=6;ore=0;level=1;elapsed=cool=notice=flash=swing=regen=0
 for(let [X,Z,r] of [[0,0,3],[0,12,3],[0,24,3],[-10,12,2],[10,12,2]]){
 for(let x=-r;x<=r;x++)for(let z=-r;z<=r;z++)if(abs(x)+abs(z)<=2*r-1){put(X+x,Z+z,X?'wild':Z===12?'gold':Z?'red':'blue');tile(X+x,Z+z).d=2*r-1-abs(x)-abs(z)}
 for(let s of [-1,1]){props.push({x:X+s*(r-1),z:Z+s*(r-1),kind:'tree',wait:0},{x:X+s*(r-1),z:Z-s*(r-1),kind:'ore',wait:0})}
@@ -96,7 +321,8 @@ let best=null,d=3.55
 for(let a of [bot,red,...props]){
 if(a.wait>0||role&&a.kind==='gem'&&unlocked)continue
 let l=dist(p,a),dot=((a.x-p.x)*sin(p.yaw)+(a.z-p.z)*cos(p.yaw))/(l||1)
-if(l<d&&(dot>.72||l<.92)){best=a;d=l}}
+if(place==='voyage'&&a!==bot&&(a.kind==='seed'||a.kind==='rock'||l>(a.kind==='stone'?1.5:2.3)))continue
+if(l<d&&(dot>.72||l<.92&&(place!=='voyage'||dot>.2))){best=a;d=l}}
 return best}
 function bridge(){
 let dx=sin(p.yaw),dz=cos(p.yaw),x=round(p.x),z=round(p.z)
@@ -108,38 +334,42 @@ if(k==='f'){if(dist(p,blue)>4)return say('Return to your home crystal');if(!ore)
 if(k==='g'){if(dist(p,blue)>7)return say('Grow gardens at home');if(wood<3)return say('Chop a tree for 3 blocks');let dir=blue.z<0?-1:1,i=plots.filter(q=>q.dir===dir).length;if(i>=4)return say('Garden complete');let x=(i%2?1:-1)*4,z=blue.z-dir*(i<2?1:4);for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++)if(!tile(x+j,z+k))put(x+j,z+k,'garden');plots.push({x,z,dir});props.push({x,z,kind:i<2?'ore':'tree',wait:3});wood-=3;say('Garden growing!');tone(740);return}
 if(k==='b'){let b=bridge();if(!b)return held||say('Stand closer to an edge')
 if(!wood)return held|| say('Chop a tree for more blocks')
-put(b.x,b.z,'plank');wood--;burst({x:b.x,z:b.z},'#ffcf78');tone(234);cool=.18;return}
+if(place==='voyage'&&V.lifts.some(l=>l.x===b.x&&l.z===b.z))return held||say('That gap needs a switch')
+if(place==='voyage')remember();put(b.x,b.z,'plank');wood--;burst({x:b.x,z:b.z},'#ffcf78');tone(234);cool=.18;return}
 if(k==='u'){if(level>=4)return say('Max power reached')
 if(ore<3)return say('Mine 3 crystals to upgrade')
 level++;ore-=3;say('Pulse level '+level+' unlocked!');tone(880);return}
-let a=target();if(held&&a?.kind==='bird')return;swing=.25;cool=.32;tone(170)
+let a=target();if(held&&a&&(a.kind==='bird'||TOUCHY.includes(a.kind)))return;swing=.25;cool=.32;tone(170)
 if(!a)return
 if(a.kind==='bird'){meet(a);return}
+if(TOUCHY.includes(a.kind)){puzzle(a);return}
 burst(a,a.kind==='tree'?'#7fd45a':a.kind==='gem'?'#ffd257':a.kind?'#6ff0ff':'#ff8d8d')
 if(a===red&&!unlocked)return say(role||stage-seals.size<2?'Mine a gold crystal to unlock Ruby':'Mine gold on '+(stage-seals.size)+' more islands');if(a===bot||a===red){a.hp=max(0,a.hp-level);float(a,'-'+level,'#ffd0d0');tone(340)
 if(a.hp<=0){if(a===red){end(true);return}
-bot.wait=role?3:10;ore+=2;say('Rival stunned!   +2 crystals')}}
+bot.wait=role?3:10;if(place==='voyage')return say('Flint needs a rest');ore+=2;say('Rival stunned!   +2 crystals')}}
 else{a.wait=14;mined++;if(a.kind==='tree'){float(a,'+8','#ffe28a');wood+=8;say('+8 bridge blocks')}else{let n=a.kind==='gem'?3:1;ore+=n;float(a,'+'+n,'#a8f6ff');if(n===3){if(role)a.wait=3;let was=unlocked,woke=!role&&!practice&&!awake;seals.add(a.x);unlocked=role?true:seals.size>=stage
 if(woke){awake=true;nextHit=elapsed+2.5;nextBuild=elapsed+1.2}
 say(was?'+3 crystals':(unlocked?'Ruby unlocked!':'Gold '+seals.size+' of '+stage+'.')+(woke?' Flint woke up':'   +3 crystals'));tone(880);return}say('+'+n+' crystal'+(n===1?'':'s'))}tone(660)}}
 let nextHit,nextBuild,practice=false
-function meet(a){let b=BIRDS[a.b];a.wait=1e9;wood+=5;met={b,isNew:!save.birds.includes(b.id)};if(met.isNew){save.birds.push(b.id);keep()}
+function meet(a){let b=BIRDS[a.b];a.wait=1e9;wood+=5;met={b,isNew:!save.birds.includes(b.id)};if(met.isNew){save.birds.push(b.id);save.blocks+=5;keep()}
 burst(a,'#fff2a8');for(let k in keys)keys[k]=false;hands.clear();mode='bird';tone(784);setTimeout(()=>tone(988),130);setTimeout(()=>tone(1175),260)}
-function begin(free){for(let k in keys)keys[k]=false;practice=free;reset();mode='play';nextHit=nextBuild=0;shield=0;if(!free&&!role){shield=save.losses*2;blue.hp+=shield}lock();tone(523)}
-function end(win){mode=win?'won':'lost';document.exitPointerLock?.();tone(win?880:160,.6);if(!role&&!practice){save.losses=win?0:min(2,save.losses+1);if(win){score++;try{localStorage.cloudwins=score}catch{}}keep()}}
+function begin(free){place='classic';for(let k in keys)keys[k]=false;practice=free;reset();mode='play';nextHit=nextBuild=0;shield=0;if(!free&&!role){shield=save.losses*2;blue.hp+=shield}lock();tone(523)}
+function end(win){mode=win?'won':'lost';document.exitPointerLock?.();tone(win?880:160,.6);if(!role&&!practice){save.losses=win?0:min(2,save.losses+1);save.blocks+=win?5+stage*5:5;if(win){score++;try{localStorage.cloudwins=score}catch{}}keep()}}
 try{score=max(0,floor(+localStorage.cloudwins)||0)}catch{}
 function solid(x,z){for(let q of [...props,red,blue]){if(q.wait>0||q.kind==='bird'||role&&q.kind==='gem'&&unlocked)continue
-let r=q.kind==='tree'?.48:q.kind?.62:.88,d=hypot(x-q.x,z-q.z);if(d<r&&d>.001){let X=q.x+(x-q.x)/d*r,Z=q.z+(z-q.z)/d*r;if(tile(X,Z))return [X,Z]}}return [x,z]}
+if(q.kind==='seed'||q.kind==='pounamu')continue
+let r=q.kind==='tree'?.48:q.kind==='stone'?.74:q.kind==='rock'?.72:q.kind?.62:.88,d=hypot(x-q.x,z-q.z);if(d<r&&d>.001){let X=q.x+(x-q.x)/d*r,Z=q.z+(z-q.z)/d*r;if(tile(X,Z))return [X,Z]}}return [x,z]}
 function tick(dt){
+if(place==='home'){homeTick(dt);return}
 function move(keys,queued){cool=max(0,cool-dt);swing=max(0,swing-dt);notice-=dt;flash-=dt
 let key=k=>keys[k]?1:0
-if(p.wait){p.wait=max(0,p.wait-dt);if(!p.wait){p=actor(blue.z<0?0:24);p.yaw=blue.z<0?0:PI}}
+if(p.wait){p.wait=max(0,p.wait-dt);if(!p.wait){if(place==='voyage'){p=actor(V.start.z);p.x=V.start.x;V.step=null}else{p=actor(blue.z<0?0:24);p.yaw=blue.z<0?0:PI}}}
 else{
 p.yaw+=(key('arrowright')-key('arrowleft'))*dt*2.25
 let f=key('w')-key('s'),s=key('d')-key('a'),speed=dt*4.5/max(1,hypot(f,s))
 let x=p.x+speed*(f*sin(p.yaw)+s*cos(p.yaw)),z=p.z+speed*(f*cos(p.yaw)-s*sin(p.yaw))
 if(f||s){[x,z]=solid(x,z)
-if(tile(x,z)||p.y>0){p.x=x;p.z=z}else if(tile(x,p.z))p.x=x;else if(tile(p.x,z))p.z=z}
+if(tile(x,z)||p.y>0&&place!=='voyage'){p.x=x;p.z=z}else if(tile(x,p.z))p.x=x;else if(tile(p.x,z))p.z=z}
 if(keys[' ']&&p.y===0)p.v=5.8
 p.v-=15*dt;p.y=max(0,p.y+p.v*dt);if(!p.y){p.v=0;if(!tile(p.x,p.z)){p.wait=1.4;say('Cloud rescue!')}}
 for(let k of queued)act(k);if(mode!=='play')return;if(keys.b&&wood)act('b',true);else if(keys.e)act('e',true)
@@ -150,6 +380,7 @@ elapsed+=dt;for(let q of props)q.wait=max(0,q.wait-dt)
 for(let q of particles){q.x+=q.dx*dt;q.z+=q.dz*dt;q.y+=q.v*dt;q.v-=9*dt;q.t-=dt}
 particles=particles.filter(q=>q.t>0);for(let q of floats){q.y+=dt*1.1;q.t-=dt}floats=floats.filter(q=>q.t>0)
 move(keys,[]);if(role==='host'){if(mode==='play'){swap();move(remoteKeys,steps.splice(0));swap();if(mode==='won')mode='lost'}return}
+if(place==='voyage'){if(mode==='play')voyageTick(dt);return}
 if(bot.wait){bot.wait=max(0,bot.wait-dt);if(!bot.wait){bot=actor(24);bot.hp=4+stage}return}
 if(mode!=='play'||practice||!awake)return
 let chase=dist(bot,blue)>2.25&&!p.wait&&dist(bot,p)<4.5,goal=chase?p:blue,l=dist(bot,goal)
@@ -173,7 +404,7 @@ uniform mat3 R;uniform vec3 V;
 vec3 turn(vec3 v){float k=cos(c.w),l=sin(c.w);return vec3(v.x*k+v.z*l,v.y,-v.x*l+v.z*k);}
 vec3 place(){return R*(turn(a*s.xyz)+c.xyz-V)+V;}`
 const light=`uniform vec3 C,X,Y,L;uniform float Q;vec3 toSun(vec3 w){w-=C;return vec3(dot(w,X)/Q,dot(w,Y)/Q,-dot(w,L)/55.);}`
-const skyFn=`uniform float T;uniform vec3 S;
+const skyFn=`uniform float T;uniform vec3 S,M;
 float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
 float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<4;i++){v+=a*ns(p);p=p*2.03+17.;a*=.5;}return v;}
@@ -191,7 +422,7 @@ if(N>.5&&sun>0.){vec3 q=toSun(w+nn*.045)*.5+.5;if(all(greaterThan(q,vec3(0.)))&&
 vec3 amb=mix(vec3(.36,.33,.46),vec3(.52,.62,.78),nn.y*.5+.5);vec3 col=b*(amb+vec3(.74,.65,.50)*sun*sh);col=mix(col,vec3(dot(col,vec3(.3,.59,.11))),.07);
 col=mix(col,b*1.18+.05,lum);
 if(B>.5){vec3 v=w-E;float f=1.-exp(-pow(length(v)*.0135,2.));f=max(f,smoothstep(-3.,-13.,w.y)*.75);col=mix(col,haze(v),f);}
-z=vec4(col,1.);}`)
+z=vec4(col*M,1.);}`)
 const shadow=program(inputs+light+`void main(){vec3 q=toSun(place());gl_Position=vec4(q,1.);}`,`void main(){}`)
 const sky=program(`out vec2 u;void main(){u=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(u,1.,1.);}`,skyFn+`in vec2 u;uniform vec3 E;uniform vec4 A;uniform vec2 P;out vec4 z;
 void main(){vec3 v=vec3(u/P,1.);float y=v.y*A.z-v.z*A.w,d=v.y*A.w+v.z*A.z;vec3 r=normalize(vec3(v.x*A.x+d*A.y,y,-v.x*A.y+d*A.x));vec3 hz=haze(r),col;
@@ -199,7 +430,7 @@ if(r.y>0.){col=mix(hz,vec3(.27,.56,.93),smoothstep(0.,.42,r.y));col=mix(col,vec3
 vec2 p=r.xz/(r.y+.13)*1.25+T*.012;float f=fbm(p),c=smoothstep(.5,.72,f),t=smoothstep(.0,.16,f-fbm(p+S.xz*.22)+.06);col=mix(col,mix(vec3(.79,.85,.95),vec3(1.,.985,.95),t),c*smoothstep(.02,.2,r.y)*.92);}
 else{float t=(E.y+11.)/max(-r.y,.001);vec2 p=(E.xz+r.xz*t)*.075+vec2(T*.018,T*.007);float f=fbm(p),q=fbm(p+S.xz*.45),lit=clamp(.55+(f-q)*2.6,0.,1.);
 col=mix(vec3(.55,.66,.90),vec3(1.,.975,.93),lit*.75+f*.35);col=mix(vec3(.38,.62,.92),col,smoothstep(.26,.5,f));col=mix(col,hz,1.-exp(-t*.013));}
-float g=max(dot(r,S),0.);col+=vec3(1.,.8,.45)*(pow(g,12.)*.18+pow(g,900.)*1.2);z=vec4(col,1.);}`)
+float g=max(dot(r,S),0.);col+=vec3(1.,.8,.45)*(pow(g,12.)*.18+pow(g,900.)*1.2);z=vec4(col*M,1.);}`)
 const cube=[];for(let i=0;i<3;i++)for(let s of [-1,1])for(let [u,v] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]]){let p=[0,0,0],n=[0,0,0];p[i]=s/2;p[(i+1)%3]=u/2;p[(i+2)%3]=v/2;n[i]=s;cube.push(...p,...n)}
 const vao=gl.createVertexArray(),empty=gl.createVertexArray(),buf=gl.createBuffer();gl.bindVertexArray(vao)
 gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(cube),gl.STATIC_DRAW)
@@ -220,10 +451,10 @@ let Q=24,ahead=mode==='menu'?10:9,t=2*Q/SIZE,C=[cam.x+sin(cam.yaw)*ahead,0,cam.z
 gl.enable(gl.DEPTH_TEST);gl.depthMask(true);let n=fill(list);gl.bindVertexArray(vao)
 if(shade){gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.viewport(0,0,SIZE,SIZE);gl.clear(gl.DEPTH_BUFFER_BIT);gl.useProgram(shadow.q);let u=shadow.u;gl.uniformMatrix3fv(u.R,false,ID);gl.uniform3f(u.V,0,0,0);sunIn(u,C,Q);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.5,2);gl.drawArraysInstanced(gl.TRIANGLES,0,36,n);gl.disable(gl.POLYGON_OFFSET_FILL);gl.bindFramebuffer(gl.FRAMEBUFFER,null)}
 gl.viewport(0,0,w,h);gl.clear(gl.DEPTH_BUFFER_BIT)
-gl.useProgram(box.q);let u=box.u,px=2*F/W,py=2*F/H;gl.uniformMatrix3fv(u.R,false,ID);gl.uniform3f(u.V,0,0,0);gl.uniform3f(u.E,cam.x,cam.y,cam.z);gl.uniform4f(u.A,cy,sy,cp,sp);gl.uniform2f(u.P,px,py);sunIn(u,C,Q);gl.uniform3fv(u.S,SUN);gl.uniform1f(u.B,1);gl.uniform1f(u.N,shade?1:0);gl.uniform1i(u.D,0)
+gl.useProgram(box.q);let u=box.u,px=2*F/W,py=2*F/H;gl.uniformMatrix3fv(u.R,false,ID);gl.uniform3f(u.V,0,0,0);gl.uniform3f(u.E,cam.x,cam.y,cam.z);gl.uniform4f(u.A,cy,sy,cp,sp);gl.uniform2f(u.P,px,py);sunIn(u,C,Q);gl.uniform3fv(u.S,SUN);gl.uniform1f(u.B,1);gl.uniform1f(u.N,shade?1:0);gl.uniform1i(u.D,0);let M=place==='voyage'&&V?LOOK[V.def.look].mood:[1,1,1];gl.uniform3fv(u.M,M)
 gl.drawArraysInstanced(gl.TRIANGLES,0,36,n)
-gl.useProgram(sky.q);let v=sky.u;gl.uniform3f(v.E,cam.x,cam.y,cam.z);gl.uniform4f(v.A,cy,sy,cp,sp);gl.uniform2f(v.P,px,py);gl.uniform1f(v.T,clock);gl.uniform3fv(v.S,SUN);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(empty);gl.drawArrays(gl.TRIANGLES,0,3)
-if(hand.length){n=fill(hand);gl.bindVertexArray(vao);gl.clear(gl.DEPTH_BUFFER_BIT);gl.useProgram(box.q);gl.uniformMatrix3fv(u.R,false,rot);gl.uniform3f(u.V,.74,-.66,1.25);gl.uniform3f(u.E,0,0,0);gl.uniform4f(u.A,1,0,1,0);gl.uniform1f(u.B,0);gl.uniform1f(u.N,0);gl.drawArraysInstanced(gl.TRIANGLES,0,36,n)}
+gl.useProgram(sky.q);let v=sky.u;gl.uniform3f(v.E,cam.x,cam.y,cam.z);gl.uniform4f(v.A,cy,sy,cp,sp);gl.uniform2f(v.P,px,py);gl.uniform1f(v.T,clock);gl.uniform3fv(v.S,SUN);gl.uniform3fv(v.M,M);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(empty);gl.drawArrays(gl.TRIANGLES,0,3)
+if(hand.length){n=fill(hand);gl.bindVertexArray(vao);gl.clear(gl.DEPTH_BUFFER_BIT);gl.useProgram(box.q);gl.uniform3f(u.M,1,1,1);gl.uniformMatrix3fv(u.R,false,rot);gl.uniform3f(u.V,.74,-.66,1.25);gl.uniform3f(u.E,0,0,0);gl.uniform4f(u.A,1,0,1,0);gl.uniform1f(u.B,0);gl.uniform1f(u.N,0);gl.drawArraysInstanced(gl.TRIANGLES,0,36,n)}
 }}}
 let gpu=null
 function startGPU(){try{gpu=new URLSearchParams(location.search).has('flat')?null:makeGPU()}catch(e){console.warn('3D view unavailable, using flat view',e);gpu=null}world.style.display=gpu?'block':'none'}
@@ -256,7 +487,7 @@ if(cam.z>r)face([C,D,point(a,y,r),point(b,y,r)],shade(col,.9))
 if(cam.x<a)face([A,D,point(a,y,r),point(a,y,l)],shade(col,.65))
 if(cam.x>b)face([B,C,point(b,y,r),point(b,y,l)],shade(col,.73))}
 function label(a,y,t,col){let v=point(a.x,y,a.z);if(v[2]>.5)labels.push([...project(v),t,col])}
-const away=()=>['menu','lobby','book'].includes(mode)
+const away=()=>['menu','lobby','book','chart'].includes(mode)
 // Draw one part of a character: offsets are right / up / forward of where it is facing.
 function part(a,r,u,f,w,h,d,col,top=col,glow=0){let k=cos(a.yaw||0),l=sin(a.yaw||0);box(a.x+r*k+f*l,(a.y||0)+u,a.z-r*l+f*k,w,h,d,col,top,glow,a.yaw||0)}
 function gait(id,a){let w=walks[id]??={x:a.x,z:a.z,n:0,k:0},d=hypot(a.x-w.x,a.z-w.z);w.x=a.x;w.z=a.z;if(d<1)w.n+=d*3.4;w.k+=((d>.004?1:0)-w.k)*.2;return sin(w.n)*w.k}
@@ -269,7 +500,7 @@ for(let i of [-1,1])P(i*.12,.54,.29,.06,.07,.08,b.eye||'#0d1017',b.eye||'#ffffff
 if(b.fan)for(let i=-2;i<=2;i++)P(i*.1,.3+(2-abs(i))*.05,-.3,.08,.34,.05,i%2?'#3a332d':b.tail);else P(0,.2,-.36,.2,.07,.32,b.tail)}
 function drawTree(x,z){let n=abs(x*7+z*3)%5*.12,sway=sin(clock*1.3+x+z)*.03
 if(!gpu){box(x,0,z,.44,1.65,.44,'#a45a38');let leaf=z>18?'#ff6177':'#16b577';box(x,1.3,z,1.56,1.05,1.56,leaf);box(x,2.32,z,1.06,.7,1.06,z>18?'#ff9675':'#69dd56');return}
-if(z>5&&abs(x)<5||z>18&&abs(x)<8){ // pōhutukawa by Ruby, kōwhai on the gold isle
+if(place==='voyage'?V.def.look==='blossom':z>5&&abs(x)<5||z>18&&abs(x)<8){ // pōhutukawa by Ruby, kōwhai on the gold isle
 let red=z>18,leaf=red?'#2f6b3f':'#4d8f3b',lite=red?'#3d8450':'#6fae48',b1=red?'#e2233f':'#ffc928',b2=red?'#ff5a5f':'#ffe066'
 box(x,0,z,.36,1.5,.36,'#7a5340');box(x+.24,1,z,.5,.16,.16,'#7a5340');box(x-.2,1.15,z+.1,.4,.14,.14,'#7a5340')
 box(x+sway,1.35,z,1.5,.75,1.4,leaf,lite);box(x+.1+sway*2,2.05,z-.05,1.05,.6,1,leaf,lite);box(x-.55+sway,1.55,z+.4,.7,.5,.7,leaf,lite);box(x+.6+sway,1.5,z-.4,.65,.5,.65,leaf,lite)
@@ -286,18 +517,21 @@ for(let i=0;i<3;i++){let t=clock*.5+i*.33+x*.1,f=t-floor(t);box(x+sin(i*2.1+cloc
 const farIsles=Array.from({length:11},(_,i)=>{let t=i*.571+.3,r=44+i*17%31;return {x:sin(t)*r,z:12+cos(t)*r,y:-8+i*7%13,r:2+i%3}})
 function drawWorld(){
 for(let {x,z,t,d} of tiles.values()){
-let n=abs(x*53+z*41+x*z*7),walk=t==='plank'||t==='ruby',top=walk?(t==='ruby'?'#ff8071':n%2?'#e3a455':'#f3c06c'):t==='gold'?['#e8c852','#ffdf67','#f4d259'][n%3]:['#7ccf50','#70c446','#93da5c'][n%3]
+let n=abs(x*53+z*41+x*z*7),walk=t==='plank'||t==='ruby',look=place==='voyage'&&V?LOOK[V.def.look]:LOOK.meadow,top=t==='isle'?look.top[n%3]:t==='lift'?'#bfe9ff':t==='fill'?'#a4adc2':t==='crumb'?['#b9a7c9','#ad9abf','#c6b6d5'][n%3]:walk?(t==='ruby'?'#ff8071':n%2?'#e3a455':'#f3c06c'):t==='gold'?['#e8c852','#ffdf67','#f4d259'][n%3]:['#7ccf50','#70c446','#93da5c'][n%3]
 if(walk){if(gpu){for(let i=-1;i<=1;i++)box(x+i*.325,-.14,z,.3,.14,.98,t==='ruby'?'#a93a35':'#a8683a',i?top:shadeHex(top,.93));box(x,-.26,z-.3,.9,.12,.14,'#6d4128');box(x,-.26,z+.3,.9,.12,.14,'#6d4128')}else box(x,-.29,z,1,.29,1,'#b36143',top);continue}
-let side=t==='red'?'#d9485a':t==='blue'?'#2f94d6':'#5aa838',edge=!tile(x+1,z)||!tile(x-1,z)||!tile(x,z+1)||!tile(x,z-1)
+if(t==='lift'){let born=[...tiles.values()].length?tile(x,z).born??-9:0,k=clamp((clock-born)*2.2,0,1),y=-2.4*(1-k)*(1-k);box(x,y-.24,z,.98,.24,.98,'#7fb8dc',top,.12);box(x,y-.42,z,.5,.18,.5,'#ffcd52','#ffe28a',.4);continue}
+if(t==='crumb'){box(x,-.3,z,.94,.3,.94,'#7d6b92',top);box(x+.12,-.55,z-.1,.5,.26,.46,'#6b5a80');if(gpu){box(x-.15,.002,z+.1,.5,.012,.05,'#7d6b92');box(x+.12,.002,z-.05,.05,.012,.5,'#7d6b92')}continue}
+if(t==='fill'){box(x,-.8,z,.96,.8,.96,'#7f879c',top);continue}
+let side=t==='isle'?look.side:t==='red'?'#d9485a':t==='blue'?'#2f94d6':'#5aa838',edge=!tile(x+1,z)||!tile(x-1,z)||!tile(x,z+1)||!tile(x,z-1)
 if(!gpu){if(edge){let h=1+n%4*.42;box(x,-h-.28,z,1,h,1,n%2?'#955771':'#825374');if(n%3===0)box(x,-h-1,z,.62,.8,.62,'#5e5278')}box(x,-.29,z,1,.29,1,side,top);continue}
 box(x,-.26,z,1,.26,1,side,top)
 let k=(d||0)+n%3*.3;box(x,-.86-n%2*.14,z,1,.6+n%2*.14,1,n%2?'#93614f':'#a06a55');box(x,-1.3-k*.55,z,.98,.5+k*.55,.98,n%2?'#75587c':'#6b5174');if(k>.8)box(x,-1.6-k*1.05,z,.7,.5+k*.6,.7,'#574a72')
 if(edge&&n%4===0)box(x,-.75-n%3*.2,z,1.05,.5+n%3*.2,.24,'#4d9b3a')
-if(n%5===1){box(x+.2,0,z-.2,.05,.2,.05,'#4f9d34','#a5e36b');box(x+.28,0,z-.14,.05,.14,.05,'#4f9d34','#a5e36b');box(x+.13,0,z-.12,.05,.16,.05,'#4f9d34','#a5e36b')}
-if(n%7===2&&t!=='gold'){box(x-.25,0,z+.22,.04,.15,.04,'#4f9d34');box(x-.25,.15,z+.22,.12,.07,.12,n%2?'#ffffff':'#ffd2e8','#fff2a8',.15)}
+if(n%5===1&&!['ash','sand','snow'].includes(place==='voyage'?V.def.look:'')&&place!=='home'){box(x+.2,0,z-.2,.05,.2,.05,'#4f9d34','#a5e36b');box(x+.28,0,z-.14,.05,.14,.05,'#4f9d34','#a5e36b');box(x+.13,0,z-.12,.05,.16,.05,'#4f9d34','#a5e36b')}
+if(n%7===2&&t!=='gold'&&!['ash','sand','snow','night'].includes(place==='voyage'?V.def.look:'')){box(x-.25,0,z+.22,.04,.15,.04,'#4f9d34');box(x-.25,.15,z+.22,.12,.07,.12,n%2?'#ffffff':'#ffd2e8','#fff2a8',.15)}
 if(n%11===4)box(x-.2,0,z-.25,.24,.13,.19,'#8d93a8','#aab0c4',0,n)}
 if(!gpu)return
-for(let s of [-1,1])for(let i=0;i<9;i++){let f=(i/9+clock*.22)%1,y=-.2-f*7.5;box(s*3.53,y,12.02,.07+f*.1,.7,.5-f*.12,'#8fdcff','#ffffff',.45)} // waterfalls
+if(place==='classic')for(let s of [-1,1])for(let i=0;i<9;i++){let f=(i/9+clock*.22)%1,y=-.2-f*7.5;box(s*3.53,y,12.02,.07+f*.1,.7,.5-f*.12,'#8fdcff','#ffffff',.45)} // waterfalls
 for(let {x,z,y,r} of farIsles){let b=y+sin(clock*.25+x)*.35;box(x,b,z,r*2.2,.7,r*2,'#5aa838','#86d358');box(x,b-1.5,z,r*1.8,1.5,r*1.6,'#8d6058');box(x,b-3,z,r*1.1,1.6,r,'#6b5174');box(x+r*.3,b+.7,z,.4,1.6,.4,'#6d4a36');box(x+r*.3,b+2,z,1.7,1.1,1.6,'#2f9a4e','#58c866');box(x-r*.5,b+.7,z+.3,1,.9,1,'#2f9a4e','#58c866')}}
 function shadeHex(h,v){return '#'+[1,3,5].map(i=>floor(parseInt(h.slice(i,i+2),16)*v).toString(16).padStart(2,'0')).join('')}
 function drawExplorer(a,w,atk){const P=(...q)=>part(a,...q);for(let i of [-1,1]){P(i*.15,.06,i*w*.22,.22,.5,.26,'#2a3564');P(i*.15,0,i*w*.24+.04,.25,.16,.36,'#7a4a2c','#8f5a37');P(i*.4,.62,-i*w*.2+(i>0?atk*.4:0),.19,.56,.24,'#12a5c8');P(i*.4,.5,-i*w*.24+(i>0?atk*.45:0),.18,.16,.22,'#e8b58d')}
@@ -309,22 +543,62 @@ for(let i of [-1,1]){P(i*.2,0,i*w*.25,.3,.55,.36,'#3b3147','#4a3e58');P(i*.5,.5,
 P(0,.5,0,.74,.76,.5,'#c22c46','#e2475a');P(0,.76,.23,.28,.28,.08,'#ff9a3d','#ffd27a',nap?.2:.75);P(0,.5,0,.78,.13,.54,'#3b3147')
 P(0,1.27,.02,.68,.56,.6,'#e2475a','#f46a72');P(0,1.42,.29,.6,.2,.08,'#251d33');for(let i of [-1,1])P(i*.15,nap?1.49:1.45,.33,.14,nap?.035:.13,.05,'#fff689','#fff689',nap?.2:1)
 P(0,1.83,-.02,.16,.18,.42,'#ff9a3d','#ffd27a',.45);P(0,1.98,-.1,.12,.16,.22,'#ffcd52','#fff0a0',.55)}
+function drawProp(q){let {x,z,kind}=q,n=abs(x*5+z*3)%4
+if(kind==='stone'){let t=min(1,(clock-(q.moved??-9))*5),a=q.moved?q.px+(x-q.px)*t:x,b=q.moved?q.pz+(z-q.pz)*t:z;box(a,0,b,.86,.8,.86,'#7f879c','#a4adc2');box(a,.8,b,.62,.12,.62,'#8f98ae','#b7c0d3');if(q.n)label({x:a,z:b},1.25,String(q.n),'#ffcd52');else for(let s of [-1,1])box(a+s*.44,.3,b,.03,.2,.3,'#6cc06a')}
+else if(kind==='rock'){box(x,0,z,.94,1+n*.12,.9,'#6d6680','#857d9a');box(x+.1,1+n*.12,z-.08,.6,.4,.56,'#7a728e','#938ba9');box(x-.3,0,z+.38,.4,.35,.3,'#5d5670')}
+else if(kind==='lever'){box(x,0,z,.6,.3,.6,'#53628b','#6b7aa4');let s=q.on?.18:-.18;box(x+s*.4,.3,z,.1,.4,.1,'#8a5a38');box(x+s,.62,z,.1,.36,.1,'#8a5a38');box(x+s*1.4,.92,z,.24,.24,.24,q.on?'#5df0a0':'#ff8a5c','#ffffff',.4);label(q,1.6,'Lever','#ffcd52')}
+else if(kind==='chime'){let [name,c]=TAE[q.c],on=V&&V.s.seq.includes(q.c);box(x,0,z,.9,.22,.9,'#53628b','#6b7aa4');box(x,.3+sin(clock*2+x)*.05,z,.36,1.15,.36,c,'#ffffff',on?.95:.25,clock*.4);box(x,1.55+sin(clock*2+x)*.05,z,.2,.22,.2,c,'#ffffff',on?1:.3,clock*.4);label(q,2.2,name,c)}
+else if(kind==='mirror'){let a=q.m==='/'?-PI/4:PI/4;box(x,0,z,.5,.4,.5,'#53628b','#6b7aa4');box(x,.4,z,1.02,.86,.1,'#ffcd52','#ffe28a',.1,a);box(x,.47,z,.88,.7,.14,'#cdf3ff','#ffffff',.55,a)}
+else if(kind==='lamp'){box(x,0,z,.8,.42,.8,'#53628b','#6b7aa4');box(x,.42,z,.56,.6,.56,'#ffcd52','#ffe28a',.3);box(x+q.dx*.3,.6,z,.14,.3,.3,'#fff8d0','#fff8d0',1)}
+else if(kind==='eye'){let on=q.lit;box(x,0,z,.8,.4,.8,'#53628b','#6b7aa4');box(x,.42,z,.66,.66,.66,on?'#fff0a0':'#3a4468',on?'#ffffff':'#4b578a',on?.9:0);for(let s of [-1,1]){box(x+s*.34,.6,z,.04,.3,.3,on?'#ffcd52':'#8ddfff','#ffffff',on?1:.3);box(x,.6,z+s*.34,.3,.3,.04,on?'#ffcd52':'#8ddfff','#ffffff',on?1:.3)}}
+else if(kind==='sign'){for(let s of [-1,1])box(x+s*.35,0,z,.1,1,.1,'#8a5a38');box(x,.65,z,1,.62,.1,'#c98d54','#e3b06c');for(let i=0;i<3;i++)box(x,.76+i*.15,z-.06,.7-i*.12,.05,.03,'#5b3d2e');label(q,1.7,'Read me','#ffcd52')}
+else if(kind==='seed'){let y=.35+sin(clock*3+x)*.08;box(x,y,z,.22,.3,.22,'#ffcd52','#fff0a0',.6,clock);box(x,y+.3,z,.06,.16,.06,'#4f9d34');box(x+.09,y+.4,z,.16,.05,.09,'#6fce4b','#93e36c')}
+else if(kind==='pounamu'){let y=.3+sin(clock*2)*.08;box(x,y,z,.3,.62,.16,'#1f9a6c','#5fe0ae',.45,clock);box(x,y+.62,z,.16,.12,.1,'#1f9a6c','#8ff0c8',.45,clock)}
+else if(kind==='beacon'){let on=V?.done;box(x,0,z,1.3,.25,1.3,'#4b578a','#5f6da6');box(x,.25,z,.85,1.1,.85,'#c7cfdf','#e4e9f3');box(x,.7,z,.9,.16,.9,'#0bbbe0');box(x,1.35,z,1.05,.14,1.05,'#ffcd52','#ffe28a');for(let a of [-1,1])for(let b of [-1,1])box(x+a*.4,1.49,z+b*.4,.09,.55,.09,'#8a5a38');box(x,2.04,z,1.1,.14,1.1,'#d2425a','#ef6276');box(x,1.52,z,.36,.42,.36,on?'#fff2a8':'#5f6b8c',on?'#ffffff':'#7a86a8',on?1:.1,clock);if(on)for(let i=0;i<8;i++)box(x,2.2+i*2.2,z,.34-i*.02,2.2,.34-i*.02,'#fff2a8','#fff2a8',1,clock*.5);if(!on)label(q,2.7,'Beacon','#ffcd52')}}
+function drawVoyage(){
+for(let c of V.plates){let on=stoneOn(c);box(c.x,.005,c.z,.84,.05,.84,on?'#5df0a0':'#ffb84a',on?'#b6ffd8':'#ffd88a',on?.7:.25);box(c.x,.055,c.z,.5,.02,.5,'#4b578a')}
+for(let k of ['p','q']){let l=V.scales[k];if(!l.length)continue;let n=weigh(k),w=V.def.scales[k],col=n===w?'#5df0a0':n>w?'#ff7d7d':'#8ddfff';for(let c of l)box(c.x,.005,c.z,.92,.05,.92,col,col,.35);let m={x:l.reduce((a,c)=>a+c.x,0)/l.length,z:l[0].z+1.1};box(m.x,0,m.z+.1,.1,1.1,.1,'#8a5a38');label(m,1.7,n+' of '+w,col)}
+for(let [a,b,c,d] of V.beams)box((a+c)/2,.72,(b+d)/2,max(.09,abs(c-a)),.09,max(.09,abs(d-b)),'#fff2a0','#fffbe0',1)}
+function drawPiece(t,x,y,z){let q=PIECES[t],n=abs(x*7+y*3+z*5)%3;switch(q.name){
+case 'Timber':if(gpu)for(let i=0;i<3;i++)box(x,y+i/3,z,1,.32,1,i%2?'#b97d47':'#c98d54','#dba468');else box(x,y,z,1,1,1,q.c);break
+case 'Stone':box(x,y,z,1,1,1,['#99a2b5','#8d96aa','#a4adc0'][n],'#b4bccd');break
+case 'Turf':box(x,y,z,1,.78,1,'#93614f');box(x,y+.78,z,1,.22,1,'#5aa838','#7ccf50');break
+case 'Step':box(x,y,z,1,.5,1,'#c98d54','#e3b06c');break
+case 'Fence':for(let s of [-1,1])box(x+s*.32,y,z,.14,1,.14,'#8a5a38','#a87048');for(let k of [.3,.65])box(x,y+k,z,1,.13,.08,'#a87048','#bd8458');box(x,y+.3,z,.08,.13,1,'#a87048');box(x,y+.65,z,.08,.13,1,'#a87048');break
+case 'Window':for(let a of [-1,1])for(let b of [-1,1])box(x+a*.45,y,z+b*.45,.1,1,.1,'#e9eef7');box(x,y,z,1,.09,1,'#e9eef7');box(x,y+.91,z,1,.09,1,'#e9eef7');if(gpu){let v=veil;veil=max(veil,9);box(x,y+.09,z,.86,.82,.86,'#a8e6ff','#d8f6ff',.3);veil=v}break
+case 'Flowers':for(let i=0;i<5;i++){let a=i*1.26+n,r=i?.28:0;box(x+cos(a)*r,y,z+sin(a)*r,.05,.22+i%2*.12,.05,'#4f9d34');box(x+cos(a)*r,y+.22+i%2*.12,z+sin(a)*r,.17,.1,.17,['#ff8fc4','#ffd04a','#ffffff'][(i+n)%3],'#fff2a8',.12)}break
+case 'Lantern':box(x,y,z,.36,.1,.36,'#3b3147');box(x,y+.1,z,.28,.38,.28,'#ffd27a','#fff2c0',.95);box(x,y+.48,z,.38,.1,.38,'#3b3147');break
+case 'Thatch':for(let i=0;i<4;i++)box(x,y+i*.25,z,1-(i%2)*.05,.25,1-(i%2)*.05,i%2?'#c7a24d':'#d9b65e','#e8c976');break
+case 'Crystal':box(x,y,z,1,1,1,'#46dcf5','#d8fbff',.5+sin(clock*2+x+z)*.12);break
+case 'Flag':box(x,y,z,.09,1,.09,'#754053');for(let j=0;j<3;j++)box(x+.14+j*.17,y+.5+sin(clock*3-j)*.02,z+sin(clock*3-j)*.04,.17,.4,.05,'#ff5670','#ff8d8d');break
+case 'Pounamu':box(x,y,z,1,1,1,['#25a777','#1f9a6c','#2bb383'][n],'#5fe0ae',.15);break
+default:box(x,y,z,1,1,1,q.c,shadeHex(q.c,1))}}
+function drawHome(){let a=[cam.x,cam.y,cam.z],b=[p.x-a[0],p.y+1-a[1],p.z-a[2]],L=b[0]**2+b[1]**2+b[2]**2
+for(let [k,t] of blocks){let [x,y,z]=k.split(',').map(Number)
+if(third){let v=[x-a[0],y+.5-a[1],z-a[2]],u=clamp((v[0]*b[0]+v[1]*b[1]+v[2]*b[2])/L,0,.8),d=hypot(v[0]-b[0]*u,v[1]-b[1]*u,v[2]-b[2]*u);veil=round(11*clamp((1.35-d)/.4,0,1));if(!gpu&&veil>7){veil=0;continue}}
+if(![[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]].every(o=>{let q=pieceAt(x+o[0],y+o[1],z+o[2]);return q&&q.h===1&&!['Fence','Window'].includes(q.name)}))drawPiece(t,x,y,z);veil=0}
+let r=homeRadius(save.solved.length);save.birds.forEach((id,i)=>{let t=clock*.12+i*1.7,k=floor(t),f=t-k,spot=n=>{let u=abs(sin(n*91.7+i*13.1)*1e3)%1,w=abs(sin(n*37.3+i*71.9)*1e3)%1;return [round((u*2-1)*(r-1)),round((w*2-1)*(r-1))]},[ax,az]=spot(k),[bx,bz]=spot(k+1),m=clamp((f-.75)*4,0,1),x=ax+(bx-ax)*m,z=az+(bz-az)*m;if(!tile(ax,az)||!tile(bx,bz))return
+let y=topAt(ax,az)*(1-m)+topAt(bx,bz)*m+sin(m*PI)*1.6;let c=BIRDS.findIndex(b=>b.id===id);drawBird({x,z,y,yaw:m>0?Math.atan2(bx-ax,bz-az):undefined},BIRDS[c],.85)})
+if(save.solved.length>=ISLES.length){let q={x:r-2,z:0,y:topAt(r-2,0),yaw:-PI/2};drawFlint(q,0,false,0);label({x:q.x,z:0},q.y+2.4,'FLINT  •  friend','#5df0a0')}
+aim=mode==='play'?ray(W/2,H/2):null
+if(aim){let c=taking?aim.hit:aim.free,ok=c&&tile(c[0],c[2])&&c[1]>=0&&c[1]<TALL;if(ok){let [x,y,z]=c,col=taking?'#ff8d8d':'#fff3b0',e=.04;for(let s of [-.5,.5])for(let t of [-.5,.5]){box(x+s,y,z+t,e,1,e,col,col,1);box(x,y+.5+s-e/2,z+t,1,e,e,col,col,1);box(x+t,y+.5+s-e/2,z,e,e,1,col,col,1)}}}}
 function scene(){
 let far=away(),chase=third&&!far
 cam=far?{x:-8+sin(clock*.22)*1.3,y:6,z:-9,yaw:.51,pitch:.35}:{...p,y:p.y+1.58}
 if(chase){let d=third===1?5.2:5;cam.x-=sin(p.yaw)*d;cam.z-=cos(p.yaw)*d;cam.y+=third===1?2.35:8;cam.pitch=third===1?.37:1.04}
+if(chase&&place==='home'){let a=third===1?clamp(p.pitch+.1,.02,1.25):1.04,d=third===1?5:8;cam={x:p.x-sin(p.yaw)*cos(a)*d,z:p.z-cos(p.yaw)*cos(a)*d,y:max(.4,p.y+1.7+sin(a)*d),yaw:p.yaw,pitch:a}}
 F=max(W*.66,H*.76);cy=cos(cam.yaw);sy=sin(cam.yaw);cp=cos(cam.pitch);sp=sin(cam.pitch);faces=[];labels=[];inst=[];hand=[]
 if(gpu)g.clearRect(0,0,W,H);else{let sky=g.createLinearGradient(0,0,0,H);['#3985eb','#73d6ff','#fff2c5','#b3b5ff','#7b9cec'].forEach((v,i)=>sky.addColorStop(i/4,v));g.fillStyle=sky;g.fillRect(0,0,W,H)}
 // Nothing vanishes: an object goes see-through (0 to 12 of 16) only while it sits on the line from camera to explorer.
 const cover=(x,z,r=1.15)=>{if(!chase||p.wait)return 0;let a=[cam.x,cam.y,cam.z],b=[p.x-a[0],p.y+1-a[1],p.z-a[2]],L=b[0]*b[0]+b[1]*b[1]+b[2]*b[2],near=9
 for(let y of [.3,1.1,1.9,2.7]){let v=[x-a[0],y-a[1],z-a[2]],t=clamp((v[0]*b[0]+v[1]*b[1]+v[2]*b[2])/L,0,.86);near=min(near,hypot(v[0]-b[0]*t,v[1]-b[1]*t,v[2]-b[2]*t))}
 let f=round(12*clamp((r+.55-near)/.55,0,1));return gpu?f:f>9?-1:0}
-drawWorld()
+drawWorld();if(place==='voyage')drawVoyage();if(place==='home')drawHome()
 for(let q of props){let {x,z,kind,wait}=q
 if(wait||role&&kind==='gem'&&unlocked)continue
-veil=cover(x,z,kind==='tree'?1.15:.6);if(veil<0){veil=0;continue}
-if(kind==='tree')drawTree(x,z);else if(kind==='bird'){drawBird(q,BIRDS[q.b],1.5);if(!far)label(q,1.75,save.birds.includes(BIRDS[q.b].id)?BIRDS[q.b].mi:'New bird','#ffcd52')}else drawCrystal(x,z,kind);veil=0}
-for(let a of [red,blue]){veil=max(0,cover(a.x,a.z,.7))
+veil=cover(x,z,['tree','beacon'].includes(kind)?1.15:.6);if(veil<0){veil=0;continue}
+if(kind==='tree')drawTree(x,z);else if(kind==='bird'){drawBird(q,BIRDS[q.b],1.5);if(!far)label(q,1.75,save.birds.includes(BIRDS[q.b].id)?BIRDS[q.b].mi:'New bird','#ffcd52')}else if(kind==='ore'||kind==='gem')drawCrystal(x,z,kind);else drawProp(q);veil=0}
+if(place==='classic')for(let a of [red,blue]){veil=max(0,cover(a.x,a.z,.7))
 let col=a===red?'#ff3656':'#1590ff',lite=a===red?'#ffb3b0':'#c4ecff',z=a.z,off=a===red&&!unlocked,e=off?.12:.55+sin(clock*2)*.12
 box(0,0,z,1.5,.2,1.5,'#38426a','#4b578a');box(0,.2,z,1.15,.18,1.15,'#4b578a','#5f6da6');box(0,.38,z,.8,.08,.8,col,col,.5)
 let up=1.3+sin(clock*2)*.09,n=max(0,a.hp);if(n>0)for(let i=-2;i<=2;i++){let w=.95-abs(i)*.31;box(0,up+i*.25,z,w,.25,w,col,lite,e,gpu?clock*.5:0)}
@@ -333,22 +607,61 @@ for(let x of [-1.55,1.55]){veil=max(0,cover(x*1.25,z,.5));box(x,0,z,.12,3.5,.12,
 veil=0
 if(!far&&(a===blue||dist(bot,red)>4||bot.wait))label(a,2.65,(a===red?'RUBY':'HOME')+'  '+n,col)}
 if(chase&&!p.wait)drawExplorer(p,gait('p',p),swing*4)
-if(!bot.wait){let w=gait('bot',bot),nap=!role&&!awake,atk=max(0,1-(clock-(bot.hit??-9))*3.5);if(role)drawFlint({...bot},w,false,0);else drawFlint({...bot,yaw:awake&&!practice?bot.yaw:PI},w,nap||practice,atk);if(!far)label(bot,2.42,(role?'RIVAL  ':nap||practice?'FLINT zzz  ':'FLINT  ')+max(0,bot.hp),'#ff6678')}
+if(!bot.wait){let w=gait('bot',bot),nap=place==='classic'&&!role&&!awake,atk=max(0,1-(clock-(bot.hit??-9))*3.5);if(role)drawFlint({...bot},w,false,0);else drawFlint({...bot,yaw:place==='voyage'||awake&&!practice?bot.yaw:PI},w,nap||practice,atk);if(!far)label(bot,2.42,(role?'RIVAL  ':nap||practice?'FLINT zzz  ':'FLINT  ')+max(0,bot.hp),'#ff6678')}
 for(let q of particles)box(q.x,q.y,q.z,.12,.12,.12,q.col,q.col,.4,q.t*9)
-ghost=mode==='play'&&!p.wait&&wood>0&&!target()?bridge():null
+ghost=place!=='home'&&mode==='play'&&!p.wait&&wood>0&&!target()?bridge():null
 if(ghost){let {x,z}=ghost;for(let s of [-.46,.46]){box(x+s,-.05,z,.06,.06,.98,'#fff3b0','#fff3b0',1);box(x,-.05,z+s,.98,.06,.06,'#fff3b0','#fff3b0',1)}}
 if(gpu){let rot=[1,0,0,0,1,0,0,0,1]
-if(!third&&!far&&mode!=='bird'&&!p.wait){let keepList=inst;inst=[];let c1=['#25cfee','#4fe08d','#ffb52e','#ff6fd0'][level-1],c2=['#dcffff','#d9ffe6','#fff0a0','#ffe0f6'][level-1],w=gait('hand',p),y=-.74+abs(w)*.018,x=.74+w*.012,z=1.25
+if(!third&&!far&&!['bird','restored'].includes(mode)&&!p.wait){let keepList=inst;inst=[];let c1=['#25cfee','#4fe08d','#ffb52e','#ff6fd0'][level-1],c2=['#dcffff','#d9ffe6','#fff0a0','#ffe0f6'][level-1],w=gait('hand',p),y=-.74+abs(w)*.018,x=.74+w*.012,z=1.25
 box(x,y-.1,z-.02,.15,.26,.18,'#12a5c8');box(x,y+.15,z-.02,.13,.11,.15,'#e8b58d');box(x,y-.2,z,.05,.72,.05,'#8a5a38','#a87048');box(x,y+.5,z,.12,.04,.12,'#ffcd52','#ffe28a',.2);box(x,y+.54,z,.085,.14,.085,c1,c2,.65,clock);box(x,y+.68,z,.045,.045,.045,c1,c2,.8,clock)
 for(let s of [-1,1])box(x+s*.075,y+.53,z,.022,.11,.04,'#ffcd52','#ffe28a',.2)
 hand=inst;inst=keepList;let t=swing>0?sin(swing/.25*PI)*.75:0,a=cos(.3),b=sin(.3),k=cos(t),l=sin(t);rot=[a,b*k,b*l,-b,a*k,a*l,0,-l,k]}
 gpu.draw(inst,hand,rot)}
 else{faces.sort((a,b)=>b[0]-a[0]);g.lineWidth=.7
 for(let [,pts,col] of faces){poly(pts,col);g.closePath();g.strokeStyle=col;g.stroke()}}
-if(!far){for(let [x,y,t,col] of labels){if(y<200*S&&abs(x-W/2)<205*S)continue;let w=max(98,t.length*9.2)*S;rect(x-w/2,y-13*S,w,26*S,'#122443de',7*S);txt(t,x,y,14*S,'white');rect(x-w*.32,y+10*S,w*.64,3*S,col)}
+if(!far){for(let [x,y,t,col] of labels){if(y<(place==='classic'?200:place==='home'?60:122)*S&&abs(x-W/2)<205*S)continue;let w=max(98,t.length*9.2)*S;rect(x-w/2,y-13*S,w,26*S,'#122443de',7*S);txt(t,x,y,14*S,'white');rect(x-w*.32,y+10*S,w*.64,3*S,col)}
 for(let q of floats){let v=point(q.x,q.y,q.z);if(v[2]>.5){let [x,y]=project(v);g.globalAlpha=min(1,q.t*2);g.lineWidth=5*S;g.strokeStyle='#122443';g.font='800 '+26*S+'px Trebuchet MS, sans-serif';g.textAlign='center';g.textBaseline='middle';g.strokeText(q.text,x,y);txt(q.text,x,y,26*S,q.col);g.globalAlpha=1}}}
 }
 let primary=null,stick=null
+function sideButtons(l){l.forEach(([k,t,fn,ready],i)=>{let y=(place==='voyage'&&V?.flint?106:62)+i*40;rect(17,y,185,35,ready===false?'#102342a8':'#102342e0',10);if(!touch&&k)txt(k,31,y+18,14,'#8ddfff','left');txt(t,touch||!k?31:57,y+18,14,ready===false?'#8fa3c8':'white','left');buttons.push({x:17,y,w:185,h:35,fn})})}
+function drawStick(h){let x=112,y=h-130;g.fillStyle='#10234299';g.beginPath();g.arc(x,y,78,0,7);g.fill();g.fillStyle='#ffffffcc';g.beginPath();g.arc(x+(stick?.x||0)*46,y+(stick?.y||0)*46,33,0,7);g.fill();buttons.push({x:x-105,y:y-105,w:210,h:210,stick:[x,y]})}
+function drawVoyageHud(w,h,m,n){if(flash>0)rect(0,0,w,h,'#ff335433')
+let a=target(),d=V.def;if(V.flint){rect(18,58,184,40,'#102342e6',12);for(let i=0;i<5;i++)rect(32+i*32,70,26,15,i<p.hp?'#64ecb9':'#344865',4)}
+rect(18,14,184,38,'#102342e6',12);txt('ISLAND '+(V.i+1)+' OF '+ISLES.length,110,33,14,'#8bddff')
+rect(m-200,14,400,68,'#102342e6',14);txt(d.name,m,36,20,'#fff8d9');txt(d.task,m,63,14.5,'#ffe788')
+let info=V.seeds?'Seeds  '+V.s.seeds+' / '+V.seeds:V.plates.length&&!V.flint?'Plates  '+V.plates.filter(stoneOn).length+' / '+V.plates.length:d.sign?'Song  '+V.s.seq.length+' / 4':d.scales?'Left  '+weigh('p')+' / 9      Right  '+weigh('q')+' / 8':'';if(info){rect(m-(d.scales?125:70),88,d.scales?250:140,28,'#102342d8',9);txt(info,m,102,14,'#a9dcff')}
+button(w-109,18,90,42,'Pause',pause,'#ffffff')
+sideButtons([['Z','Undo one step',()=>press('z'),V.hist.length>0],['R','Start again',()=>press('r')],['H','Hint',()=>press('h')],['V','Switch view',()=>press('v')]])
+rect(m-10,n-2,20,4,'white');rect(m-2,n-10,4,20,'white')
+let verb={stone:'Push stone',lever:'Pull lever',mirror:'Turn mirror',chime:'Ring crystal',sign:'Read the sign',beacon:'Light the beacon',pounamu:'Collect pounamu',tree:'Chop tree'},action=a?a===bot?'Stun Flint':verb[a.kind]||'':'',builds=d.wood>0
+if(!action&&ghost&&builds)action='Build ahead';if(action){let k=touch?'':action==='Build ahead'?'B   ':'E   ';rect(m-101,n+31,202,36,'#122749de',9);txt(k+action,m,n+49,16)}
+if(notice>0||p.wait){rect(m-215,h-(touch?122:138),430,38,'#102342eb',10);txt(p.wait?'Back to the entrance…':message,m,h-(touch?103:119),15.5,'#ffdb70')}
+if(touch){if(builds){rect(m-70,h-72,140,48,'#102342f0',13);txt(wood+(wood===1?' block':' blocks'),m,h-48,17)}drawStick(h);pad(w-76,h-178,50,'PULSE','','e','#ff9d8a');if(builds)pad(w-190,h-150,46,'BRIDGE','','b','#ffce50');pad(w-88,h-68,42,'JUMP','',' ','#cce5f7')}
+else{let l=[['Arrows','Walk'],['E','Use or push'],...(builds?[['B',wood+(wood===1?' block':' blocks')]]:[]),['Z','Undo'],['H','Hint']],W0=l.length*128;rect(m-W0/2,h-84,W0,62,'#102342f0',14);l.forEach(([k,v],i)=>{let x=m-W0/2+64+i*128;txt(k,x,h-64,14,'#8ddfff');txt(v,x,h-42,16)})}}
+function drawHomeHud(w,h,m,n){rect(18,14,184,38,'#102342e6',12);txt(save.blocks+(save.blocks===1?' block':' blocks')+' to use',110,33,15,'#ffe788')
+rect(m-150,14,300,38,'#102342e6',12);txt('MY ISLAND  •  '+blocks.size+' placed',m,33,15,'#fff8d9')
+button(w-109,18,90,42,'Pause',pause,'#ffffff')
+sideButtons([['X',taking?'Tool: take back':'Tool: place',()=>press('x')],['V','Switch view',()=>press('v')]])
+rect(m-10,n-2,20,4,'white');rect(m-2,n-10,4,20,'white')
+let have=havePieces(),s=52,x0=m-(PIECES.length+1)*s/2,y=h-70;rect(x0-10,y-10,(PIECES.length+1)*s+16,72,'#102342f0',14)
+PIECES.forEach((q,i)=>{let x=x0+i*s,open=i<have,on=!taking&&i===pickType;rect(x,y,s-6,s-6,on?'#ffce50':'#28406f',9);rect(x+4,y+4,s-14,s-14,open?q.c:'#1c2f55',6);if(!open){txt('🔒',x+23,y+20,14);txt(q.need,x+23,y+37,10.5,'#8fa3c8')}else if(!touch&&i<10)txt((i+1)%10,x+11,y+13,11,'#142747');buttons.push({x,y,w:s-6,h:s-6,fn:()=>{if(open){pickType=i;taking=false}else say(q.name+' unlocks after '+q.need+(q.need===1?' island':' islands'))}})})
+{let x=x0+PIECES.length*s;rect(x,y,s-6,s-6,taking?'#ff9d8a':'#28406f',9);txt('Take',x+23,y+23,14);buttons.push({x,y,w:s-6,h:s-6,fn:()=>taking=!taking})}
+let tip=touch?(taking?'Tap a block to take it back':'Tap where you want the block'):(taking?'Click or E to take back':'Click or E to place   •   Q or right-click to take   •   R / F look up and down');tip=(taking?'':PIECES[pickType].name.toUpperCase()+'   •   ')+tip;rect(m-330,h-116,660,28,'#102342e0',8);txt(tip,m,h-102,13.5,'#d4edff')
+if(notice>0){rect(m-215,62,430,36,'#102342eb',10);txt(message,m,80,15.5,'#ffdb70')}
+if(touch){let y=h-60;h=h-60;drawStick(h);pad(w-80,h-90,46,'JUMP','',' ','#cce5f7')}}
+function drawChart(w,h,m,n){rect(m-450,n-272,900,544,'#13284af7',25);txt('ISLAND VOYAGE',m,n-236,30,'#fff8d9');txt(save.solved.length+' of '+ISLES.length+' beacons lit   •   '+save.gems.length+' of '+ISLES.length+' pounamu   •   '+save.blocks+' home blocks',m,n-203,16,'#a9dcff')
+let pos=i=>[m-296+(floor(i/3)%2?2-i%3:i%3)*296,n-128+floor(i/3)*122];g.strokeStyle='#3c5c92';g.lineWidth=6;g.setLineDash([4,14]);g.lineCap='round';g.beginPath();ISLES.forEach((_,i)=>g.lineTo(...pos(i)));g.stroke();g.setLineDash([])
+let next=nextIsle();ISLES.forEach((d,i)=>{let [x,y]=pos(i),open=unlockedIsle(i),done=save.solved.includes(i),L=LOOK[d.look];rect(x-132,y-46,264,96,i===next&&!done?'#2f5c9c':'#1d3862',16);if(i===next&&!done){g.strokeStyle='#ffce50';g.lineWidth=3;g.beginPath();if(g.roundRect)g.roundRect(x-132,y-46,264,96,16);else g.rect(x-132,y-46,264,96);g.stroke()}
+let X=x-94;poly([[X-28,y-6],[X+28,y-6],[X+12,y+26],[X-6,y+32],[X-18,y+20]],open?'#93614f':'#27406b');rect(X-30,y-14,60,12,open?L.top[0]:'#35507f',4);if(done){rect(X-5,y-34,10,20,'#e4e9f3',2);rect(X-9,y-40,18,8,'#ffce50',3)}
+txt((i+1)+'.  '+d.name,x-54,y-22,15.5,open?'#fff8d9':'#7088b4','left');txt(done?'Beacon lit':open?'Ready to explore':'Light the beacon before',x-54,y+3,12.5,done?'#5df0a0':open?'#ffe788':'#7088b4','left',600);txt(save.gems.includes(i)?'◆ Pounamu found':'◇ Pounamu hidden',x-54,y+27,12.5,save.gems.includes(i)?'#5fe0ae':'#7088b4','left',600)
+if(open)buttons.push({x:x-132,y:y-46,w:264,h:96,fn:()=>startIsle(i)})})
+let back=toMenu;button(m-210,n+200,200,46,'Main menu',back,'#83e6dc');button(m+10,n+200,200,46,'My island',goHome,'#ffd9ec');primary=()=>startIsle(next)}
+function drawCard(w,h,m,n){rect(m-260,n-150,520,300,'#13284af7',25);txt(card.title,m,n-112,17,'#78e7e5');wrap(card.text,m,n-66,450,20,'white',29);if(card.small)txt(card.small,m,n+62,14,'#a9dcff');let go=()=>{mode='play';card=null;lock()};button(m-110,n+84,220,48,'Got it',go);primary=go}
+function drawRestored(w,h,m,n){let r=reward,last=r.first&&save.solved.length===ISLES.length;rect(m-250,n-215,500,430,'#13284af0',25);txt(last?'THE SKY ISLES SHINE AGAIN':'BEACON LIT',m,n-176,16,'#78e7e5');txt('KA PAI!',m,n-122,52,'#356396');txt('KA PAI!',m,n-127,52,'#fff8d9');txt(ISLES[r.i].name+' is restored',m,n-74,19,'#d4edff')
+let l=['+'+r.n+' home blocks'];if(r.news.length)l.push('New to build with:  '+r.news.join(', '));if(r.grow)l.push('Your home island has grown');if(last)l.push('Flint wants to be friends. Find him at home');if(!r.got)l.push('There is still a pounamu hidden here');l.forEach((t,i)=>txt(t,m,n-32+i*27,16,i?'#ffffff':'#ffe788'))
+let more=r.i+1<ISLES.length,go=()=>more?startIsle(r.i+1):goHome();button(m-215,n+106,210,50,more?'Next island':'Go home',go);button(m+5,n+106,210,50,more?'My island':'Voyage map',()=>{if(more)goHome();else openChart()},'#83e6dc');button(m-85,n+164,170,38,more?'Voyage map':'Main menu',()=>more?openChart():toMenu(),'#cce5f7');primary=go}
+function openChart(){release();place='classic';reset();mode='chart'}
+
 function wrap(t,x,y,width,size,col,gap=size*1.35,bold=700){g.font=bold+' '+size+'px Trebuchet MS, sans-serif';let row='',n=0;for(let w of t.split(' ')){if(g.measureText(row+w).width>width&&row){txt(row.trim(),x,y+n++*gap,size,col,'center',bold);row=''}row+=w+' ';g.font=bold+' '+size+'px Trebuchet MS, sans-serif'}txt(row.trim(),x,y+n*gap,size,col,'center',bold)}
 function flatBird(b,x,y,s,known){g.save();g.translate(x,y);g.scale(s,s);const r=(a,b2,w,h,c)=>{g.fillStyle=known?c:'#2d4775';g.fillRect(a,b2,w,h)}
 if(b.fan)for(let i=0;i<5;i++)r(-30+i*3,-14-i*3+(i>2?(i-2)*5:0),5,20,i%2?'#3a332d':b.tail);else r(-31,0,18,7,b.tail)
@@ -366,7 +679,12 @@ if(!role){button(m-210,n-19,197,53,'Host room',()=>openRoom(true));button(m+13,n
 if(role==='host'&&mode!=='lobby'){button(m-130,n-19,260,53,'Rematch',startMatch);primary=startMatch}
 txt('Share the code only with your playing partner.',m,n+68,15,'#a9dcff')
 button(m-117,n+102,234,45,'Back to menu',()=>leave(),'#cce5f7')
-}else if(mode==='book'){
+}else if(mode==='chart')drawChart(w,h,m,n)
+else if(mode==='card')drawCard(w,h,m,n)
+else if(mode==='restored')drawRestored(w,h,m,n)
+else if(mode==='play'&&place==='voyage')drawVoyageHud(w,h,m,n)
+else if(mode==='play'&&place==='home')drawHomeHud(w,h,m,n)
+else if(mode==='book'){
 rect(m-440,n-262,880,524,'#13284af7',25);txt('NGĀ MANU  •  BIRD BOOK',m,n-222,30,'#fff8d9');txt(save.birds.length+' of '+BIRDS.length+' met.  Birds rest on the small side islands. Build a bridge to say kia ora.',m,n-187,16,'#a9dcff')
 BIRDS.forEach((b,i)=>{let x=m-420+i%4*212,y=n-164+floor(i/4)*174,k=save.birds.includes(b.id);rect(x,y,204,164,k?'#21406f':'#1a3158',14);flatBird(b,x+102,y+40,1.15,k);txt(k?b.mi:'?',x+102,y+82,19,k?'#ffda68':'#6d86b3');if(k)wrap(b.fact,x+102,y+104,188,12.5,'#d9ebff',15.5,600);else txt('Still to find',x+102,y+112,14,'#6d86b3')})
 let back=()=>{mode='menu'};button(m-100,n+198,200,46,'Back to menu',back,'#83e6dc');primary=back
@@ -407,13 +725,13 @@ let mid=x+232,menu=mode==='menu',paused=mode==='paused',win=mode==='won'
 txt(menu?'S K Y   I S L E S':paused?'TAKE A BREATHER':win?'RUBY SHATTERED':'HOME CRYSTAL DOWN',mid,y+44,15,'#78e7e5')
 let title=menu?'CLOUDBREAK':paused?'PAUSED':win?'KA PAI!':'SO CLOSE!'
 txt(title,mid,y+107,51,'#356396');txt(title,mid,y+102,51,'#fff8d9')
-txt(menu||paused?(stage===1?'Mine gold in the middle.':'Mine gold on '+(stage===2?'two':'all three')+' islands.')+' Break the red crystal.':win?score+(score===1?' win':' wins')+'   •   '+save.birds.length+' of '+BIRDS.length+' birds met':practice?'Have another go.':'Next round your home gets +'+save.losses*2+' shield.',mid,y+158,17,'#d4edff')
-;(touch?[['Left pad','Move around'],['Drag','Look around'],['Bridge','Hold to build as you walk'],['Pulse','Hold to gather, stun Flint or hit Ruby'],['Power','Spend 3 crystals for more power']]:[['Arrows','Walk and turn   •   Space to jump'],['WASD','Walk and sidestep   •   Drag to look'],['Hold B','Build straight ahead as you walk'],['Hold E','Gather, stun Flint or hit Ruby'],['U','Spend 3 crystals for more power']]).forEach(([k,v],i)=>{let yy=y+202+i*32;txt(k,x+33,yy,15,'#ffda68','left');txt(v,x+129,yy,15,'white','left',600)})
-if(menu){primary=()=>begin(false);button(x+22,y+370,180,55,'Solo',primary);button(x+211,y+370,112,55,'Practice',()=>begin(true),'#83e6dc');button(x+332,y+370,110,55,'Duel',()=>{mode='lobby';status=''},'#cce5f7')}
-else{primary=()=>{if(paused){mode='play';lock()}else{if(win&&!practice){stage=min(3,stage+1);keep()}begin(practice)}};button(x+28,y+370,252,55,paused?'Resume':win&&stage<3&&!practice?'Next challenge':'Play again',primary);button(x+291,y+370,145,55,'Main menu',()=>{mode='menu';reset()},'#83e6dc')}
+txt(menu?'Explore, solve, build. Take all the time you like.':paused&&place!=='classic'?(place==='home'?'Your island is saved.':V.def.name+': '+V.def.task):paused?(stage===1?'Mine gold in the middle.':'Mine gold on '+(stage===2?'two':'all three')+' islands.')+' Break the red crystal.':win?score+(score===1?' win':' wins')+'   •   '+save.birds.length+' of '+BIRDS.length+' birds met':practice?'Have another go.':'Next round your home gets +'+save.losses*2+' shield.',mid,y+158,17,'#d4edff')
+;(place==='home'&&!menu?[['Arrows','Walk and turn   •   Space to jump'],['Click / E','Place a block'],['Q','Take a block back'],['1 to 9','Choose a block   •   [ ] for the rest'],['R / F','Look up and down, or drag']]:place==='voyage'&&!menu?[['Arrows','Walk and turn'],['E','Push, pull, turn, ring or read'],['Z','Undo one step at a time'],['H','Get a hint'],['Hold B','Build, on islands that give you blocks']]:touch?[['Left pad','Move around'],['Drag','Look around'],['Bridge','Hold to build as you walk'],['Pulse','Hold to gather, stun Flint or hit Ruby'],['Power','Spend 3 crystals for more power']]:[['Arrows','Walk and turn   •   Space to jump'],['WASD','Walk and sidestep   •   Drag to look'],['Hold B','Build straight ahead as you walk'],['Hold E','Gather, stun Flint or hit Ruby'],['U','Spend 3 crystals for more power']]).forEach(([k,v],i)=>{let yy=y+192+i*(menu?26:32);txt(k,x+33,yy,15,'#ffda68','left');txt(v,x+129,yy,15,'white','left',600)})
+if(menu){primary=openChart;button(x+22,y+326,240,52,'Island voyage  '+save.solved.length+' / '+ISLES.length,openChart);button(x+274,y+326,168,52,'My island',goHome,'#ffd9ec');button(x+22,y+392,150,46,'Battle Flint',()=>begin(false),'#ff9d8a');button(x+183,y+392,115,46,'Practice',()=>begin(true),'#83e6dc');button(x+309,y+392,133,46,'Online duel',()=>{mode='lobby';status=''},'#cce5f7')}
+else{primary=()=>{if(paused){mode='play';lock()}else{if(win&&!practice){stage=min(3,stage+1);keep()}begin(practice)}};button(x+28,y+370,252,55,paused?'Resume':win&&stage<3&&!practice?'Next challenge':'Play again',primary);button(x+291,y+370,145,55,place==='voyage'?'Voyage map':'Main menu',()=>{if(place==='voyage')openChart();else{if(place==='home')leaveHome();toMenu()}},'#83e6dc')}
 const foe='Rival   •   '+['','Easy','Normal','Brave'][stage]
-if(menu){button(x+483,y+389,234,46,'Bird book  '+save.birds.length+' / '+BIRDS.length,()=>mode='book','#ffd9ec');button(x+483,y+447,234,40,['View   First person','View   Chase camera','View   Overhead'][third],()=>press('v'),'#fff4ce');txt('v'+VERSION,x+440,y+22,12,'#6d86b3','right');button(x+28,y+447,252,40,foe,()=>{stage=stage%3+1;red.hp=RUBY[stage];keep()},'#cce5f7')}else txt(foe,x+154,y+467,17)
-button(x+291,y+447,145,40,sound?'Sound on':'Sound off',()=>{sound=!sound;keep();tone(550)},'#cce5f7')
+if(menu){button(x+483,y+389,234,46,'Bird book  '+save.birds.length+' / '+BIRDS.length,()=>mode='book','#ffd9ec');button(x+483,y+447,234,40,['View   First person','View   Chase camera','View   Overhead'][third],()=>press('v'),'#fff4ce');txt('v'+VERSION,x+440,y+22,12,'#6d86b3','right');button(x+22,y+452,252,40,foe,()=>{stage=stage%3+1;red.hp=RUBY[stage];keep()},'#cce5f7')}else if(place==='classic')txt(foe,x+154,y+467,17);else button(x+28,y+447,252,40,place==='voyage'?'My island':'Voyage map',()=>{if(place==='voyage')goHome();else{leaveHome();openChart()}},'#ffd9ec')
+button(x+(menu?285:291),y+(menu?452:447),menu?157:145,40,sound?'Sound on':'Sound off',()=>{sound=!sound;keep();tone(550)},'#cce5f7')
 }
 g.restore()}
 // ---------- input: keyboard, mouse and multi-touch all feed the same keys ----------
@@ -422,24 +740,24 @@ const WALK={arrowup:'w',arrowdown:'s'},keyOf=e=>{let k=e.key.toLowerCase();retur
 function release(){for(let k in keys)keys[k]=false;hands.clear();stick=null}
 function pause(){if(role){release();return}if(mode==='play'){release();mode='paused'}}
 function lock(){c.focus?.()}
-function press(k){if(k==='v'){third=(third+1)%3;keep();return}if(mode!=='play')return;if(actions.includes(k)){if(role==='guest')steps.push(k);else act(k)}}
+function press(k){if(k==='v'){third=(third+1)%3;keep();return}if(mode!=='play')return;if(place==='home'){homeKey(k);return}if(place==='voyage'&&voyageKey(k))return;if(actions.includes(k)){if(role==='guest')steps.push(k);else act(k)}}
 function steer(e,q){let x=(e.offsetX*W/innerWidth/S-q.at[0])/60,y=(e.offsetY*H/innerHeight/S-q.at[1])/60,l=hypot(x,y);if(l>1){x/=l;y/=l}stick={x,y};keys.w=y<-.36;keys.s=y>.36;keys.a=x<-.36;keys.d=x>.36}
 c.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'||e.pointerType==='pen')touch=true;else if(e.pointerType==='mouse')touch=false
 let x=e.offsetX*W/innerWidth/S,y=e.offsetY*H/innerHeight/S,b=buttons.findLast(b=>x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h)
 if(b?.fn){b.fn();return}
 if(mode!=='play')return
 try{c.setPointerCapture?.(e.pointerId)}catch{}
-let q=b?.hold?{hold:b.hold}:b?.stick?{at:b.stick}:{look:[e.clientX,e.clientY]};hands.set(e.pointerId,q)
+let q=b?.hold?{hold:b.hold}:b?.stick?{at:b.stick}:{look:[e.clientX,e.clientY],from:[e.clientX,e.clientY],right:e.button===2};hands.set(e.pointerId,q)
 if(q.hold){keys[q.hold]=true;press(q.hold)}else if(q.at)steer(e,q)})
 on('pointermove',e=>{let q=hands.get(e.pointerId);if(!q||mode!=='play')return
-if(q.at)steer(e,q);else if(q.look){p.yaw+=(e.clientX-q.look[0])*.006;p.pitch=clamp(p.pitch+(e.clientY-q.look[1])*.005,-.75,1);if(role==='guest'){guestYaw=p.yaw;guestPitch=p.pitch}q.look=[e.clientX,e.clientY]}})
-function lift(e){let q=hands.get(e.pointerId);if(!q)return;hands.delete(e.pointerId);if(q.hold)keys[q.hold]=false;if(q.at){stick=null;for(let k of 'wasd')keys[k]=false}}
+if(q.at)steer(e,q);else if(q.look){p.yaw+=(e.clientX-q.look[0])*.006;p.pitch=clamp(p.pitch+(e.clientY-q.look[1])*.005,place==='home'?-1.1:-.75,place==='home'?1.3:1);if(role==='guest'){guestYaw=p.yaw;guestPitch=p.pitch}q.look=[e.clientX,e.clientY]}})
+function lift(e){let q=hands.get(e.pointerId);if(!q)return;hands.delete(e.pointerId);if(q.look&&place==='home'&&mode==='play'&&e.type==='pointerup'&&hypot(e.clientX-q.from[0],e.clientY-q.from[1])<9){let a=ray(e.offsetX*W/innerWidth,e.offsetY*H/innerHeight);q.right||taking?take(a):build(a)}if(q.hold)keys[q.hold]=false;if(q.at){stick=null;for(let k of 'wasd')keys[k]=false}}
 on('pointerup',lift);on('pointercancel',lift);on('blur',pause);on('contextmenu',e=>e.preventDefault())
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
 on('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;let k=keyOf(e);if(k===' '||e.key.startsWith('Arrow'))e.preventDefault()
 if(k==='v'){if(!e.repeat)press('v');return}
 if(k==='enter'){if(!e.repeat&&mode!=='play')primary?.();return}
-if(k==='escape'||k==='p'){if(!e.repeat&&!role){if(mode==='paused'||mode==='bird'||mode==='book')primary?.();else pause()}return}
+if(k==='escape'||k==='p'){if(!e.repeat&&!role){if(['paused','bird','card'].includes(mode))primary?.();else if(mode==='book'||mode==='chart')toMenu();else pause()}return}
 if(mode==='play'){keys[k]=true;if(!e.repeat)press(k)}})
 on('keyup',e=>keys[keyOf(e)]=false)
 function frame(now){let ms=now-last,dt=min(.05,ms/1000);last=now;clock+=dt;gpu?.watch(ms);if(mode==='play'&&role!=='guest')tick(dt);network(dt);draw();requestAnimationFrame(frame)}
